@@ -1,0 +1,3 @@
+[submodule "odin-opencv"]
+	path = odin-opencv
+	url = https://github.com/CaitaXD/odin-opencv.git
