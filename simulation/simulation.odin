@@ -73,7 +73,7 @@ make :: proc(dims: [2]int, generation: u64) -> Simulation {
         generation  = generation,
         heat_img    = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         map_img     = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
-        gif_speed   = 12,
+        gif_speed   = 24,
     }
     s.heat_tex = rl.LoadTextureFromImage(s.heat_img)
     rl.SetTextureFilter(s.heat_tex, .BILINEAR)
