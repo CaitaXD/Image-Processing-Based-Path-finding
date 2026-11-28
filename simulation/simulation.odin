@@ -55,6 +55,7 @@ Simulation :: struct {
     map_tex:     rl.Texture2D,
     map_gray:    []u8,
     gif_frames:  []cv.Mat(u8),
+    gif_navmaps: []cv.Mat(f32),
     gif_frame:   int,
     gif_active:  bool,
     gif_timer:   int,
@@ -73,7 +74,7 @@ make :: proc(dims: [2]int, generation: u64) -> Simulation {
         generation  = generation,
         heat_img    = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         map_img     = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
-        gif_speed   = 24,
+        gif_speed   = 12,
     }
     s.heat_tex = rl.LoadTextureFromImage(s.heat_img)
     rl.SetTextureFilter(s.heat_tex, .BILINEAR)
@@ -178,11 +179,8 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
         resized = img
     }
 
-    w := apply_highpass(s, resized)
-    if w == 0 {
-        return
-    }
-    update_map(s, true)
+    apply_highpass(s, resized)
+    rebuild(s)
 }
 
 // load_gif reads all frames from a GIF file and sets up animated map playback.
@@ -201,10 +199,63 @@ load_gif :: proc(s: ^Simulation, path: string) -> bool {
     s.gif_frames = frames
     s.gif_frame = 0
     s.gif_timer = 0
+
+    // Prebake all frames: high-pass filter + threshold into navmaps
+    navmaps := make_slice([]cv.Mat(f32), len(frames))
+    for i in 0..<len(frames) {
+        buffers.resize(&navmaps[i], H, W)
+        src := frames[i]
+        resized: cv.Mat(u8)
+        if int(frames[i].rows) != H || int(frames[i].cols) != W {
+            cv.resize(&src, &resized, W, H)
+        } else {
+            resized = frames[i]
+        }
+        // Apply high-pass filter
+        resized_f32 := cv.Mat(f32){}
+        cv.convert_to(&resized, &resized_f32, cv.mat_type_of(f32), 1, 0)
+        blurred := cv.Mat(f32){}
+        cv.gaussian_blur(&resized_f32, &blurred, {9, 9}, {3.0, 3.0}, cv.BorderType.REFLECT_101)
+        neg_blurred := cv.Mat(f32){}
+        cv.convert_to(&blurred, &neg_blurred, cv.mat_type_of(f32), -1, 0)
+        highpass := cv.Mat(f32){}
+        cv.add(&resized_f32, &neg_blurred, &highpass)
+        neg_hp := cv.Mat(f32){}
+        cv.convert_to(&highpass, &neg_hp, cv.mat_type_of(f32), -1, 0)
+        abs_hp := cv.Mat(f32){}
+        cv.max(&highpass, &neg_hp, &abs_hp)
+        max_val := f32(0)
+        for j in 0..<W * H {
+            if abs_hp.data[j] > max_val {
+                max_val = abs_hp.data[j]
+            }
+        }
+        if max_val < 1e-6 {
+            max_val = 1
+        }
+        cv.convert_to(&abs_hp, &abs_hp, cv.mat_type_of(f32), 255.0 / f64(max_val), 0)
+        for y in 0..<H {
+            for x in 0..<W {
+                val := u8(abs_hp.data[x + y * W])
+                navmaps[i].data[x + y * W] = maps.WALKABLE if val > 8 else maps.OBSTACLE
+            }
+        }
+    }
+    s.gif_navmaps = navmaps
+    s.gif_frame = 0
+    s.gif_timer = 0
     s.gif_active = true
 
     // Use first frame as the map
-    load_map(s, frames[0])
+    buffers.resize(&s.navmap, H, W)
+    if s.map_gray == nil {
+        s.map_gray = make_slice([]u8, W * H)
+    }
+    for i in 0..<W * H {
+        s.navmap.data[i] = s.gif_navmaps[0].data[i]
+        s.map_gray[i] = u8(s.gif_navmaps[0].data[i] == maps.WALKABLE ? 255 : 0)
+    }
+    update_map(s)
     return true
 }
 
@@ -220,17 +271,17 @@ advance_gif :: proc(s: ^Simulation) {
     s.gif_timer = 0
     s.gif_frame = (s.gif_frame + 1) % len(s.gif_frames)
 
-    // Update navmap from current frame
-    frame := s.gif_frames[s.gif_frame]
-    src := frame
-    resized: cv.Mat(u8)
-    if int(frame.rows) != H || int(frame.cols) != W {
-        cv.resize(&src, &resized, W, H)
-    } else {
-        resized = frame
+    // Use prebaked navmap
+    navmap := s.gif_navmaps[s.gif_frame]
+    has_walkable := false
+    for i in 0..<W * H {
+        s.navmap.data[i] = navmap.data[i]
+        s.map_gray[i] = u8(navmap.data[i] == maps.WALKABLE ? 255 : 0)
+        if navmap.data[i] == maps.WALKABLE {
+            has_walkable = true
+        }
     }
-    walkable := apply_highpass(s, resized)
-    if walkable == 0 {
+    if !has_walkable {
         // Skip this frame, try next
         s.gif_frame = (s.gif_frame + 1) % len(s.gif_frames)
         return
@@ -241,13 +292,9 @@ advance_gif :: proc(s: ^Simulation) {
 // update_map updates the heat, flow, and map texture from the current navmap
 // without resetting units or goal. Units on obstacles are moved to the nearest
 // walkable cell.
-update_map :: proc(s: ^Simulation, solve := false) {
+update_map :: proc(s: ^Simulation) {
     heat.solver_update_navmap(&s.heat, s.navmap)
-    if solve {
-        heat.solve_steady(&s.heat, &s.goal)
-    } else {
-        heat.step(&s.heat, &s.goal, HEAT_SUBSTEPS)
-    }
+    heat.solve_steady(&s.heat, &s.goal)
     nav.flow_init(&s.flow, s.navmap)
     nav.update(&s.flow, &s.heat)
     pipeline_setup(s)
