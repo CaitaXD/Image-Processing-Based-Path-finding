@@ -83,9 +83,9 @@ solver_update_navmap :: proc(s: ^HeatSolver, navmap: cv.Mat(f32)) {
     cv.filter_2d(&s.navmap, &s.coverage, &filter)
     cv.convert_to(&s.coverage, &s.coverage, cv.mat_type_of(f32), f64(1 / max(s.keep, f32(1e-6))))
 
-    cv.threshold(&s.navmap, &s.field, 0, 1e-6, .BINARY_INV)
-    cv.add(&s.coverage, &s.field, &s.coverage)
-    // Don't reset the field - preserve existing heat values
+    cv.threshold(&s.navmap, &s.work_a, 0, 1e-6, .BINARY_INV)
+    cv.add(&s.coverage, &s.work_a, &s.coverage)
+    // Field is preserved - only navmap and coverage changed
 
     for i in 0..<w * h {
         s.inv_sqrt.data[i] = 0

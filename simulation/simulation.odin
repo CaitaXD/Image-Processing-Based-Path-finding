@@ -498,7 +498,12 @@ map_texture_update :: proc(s: ^Simulation) {
             }
         }
     }
-    rl.UpdateTexture(s.map_tex, s.map_img.data)
+    // Unload old texture and create a new one from the updated image
+    if s.map_tex.id != 0 {
+        rl.UnloadTexture(s.map_tex)
+    }
+    s.map_tex = rl.LoadTextureFromImage(s.map_img)
+    rl.SetTextureFilter(s.map_tex, .POINT)
 }
 
 draw_flow_field :: proc(s: ^Simulation, camera: rl.Camera2D) {
