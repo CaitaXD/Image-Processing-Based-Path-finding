@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:strings"
 import cv "odin-opencv"
 import sim "simulation"
 import rl "vendor:raylib"
@@ -54,7 +55,7 @@ main :: proc() {
         if rl.IsFileDropped() {
             dropped := rl.LoadDroppedFiles()
             if dropped.count > 0 {
-                path := string(dropped.paths[0])
+                path := strings.clone_from_cstring(dropped.paths[0])
                 rl.UnloadDroppedFiles(dropped)
                 if !sim.load_gif(&s, path) {
                     img, ok := cv.imread(fmt.ctprintf("%s", path))
@@ -62,6 +63,7 @@ main :: proc() {
                         sim.load_map(&s, img)
                     }
                 }
+                delete(path)
             }
         }
 
