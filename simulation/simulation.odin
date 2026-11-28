@@ -162,7 +162,7 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
         for x in 0..<W {
             val := u8(abs_hp.data[x + y * W])
             s.map_gray[x + y * W] = val
-            s.navmap.data[x + y * W] = maps.WALKABLE if val > 32 else maps.OBSTACLE
+            s.navmap.data[x + y * W] = maps.WALKABLE if val > 8 else maps.OBSTACLE
         }
     }
 
