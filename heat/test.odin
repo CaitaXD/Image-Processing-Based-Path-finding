@@ -1,6 +1,7 @@
 package heat
 
 import "base:runtime"
+import "core:fmt"
 import "core:testing"
 import "../maps"
 import cv "../odin-opencv"
@@ -317,4 +318,40 @@ goal_image_footprint :: proc(t: ^testing.T) {
     dead, err_dead := splat_goal_disc(walls, pos, 0, context.temp_allocator)
     assert(err_dead == .None)
     assert(total_heat(dead) == 0, "a goal with no footprint must give the empty image")
+}
+
+@(test)
+steady_solution_is_a_fixed_point_of_step :: proc(t: ^testing.T) {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+    context.allocator = context.temp_allocator
+    walls := make_walls(48, 48)
+    for y in 0..<36 {
+        cv.at(&walls, 24, y)^ = maps.OBSTACLE
+    }
+
+    s, err := solver(walls, 0.5, 0.01, context.temp_allocator)
+    assert(err == .None)
+    src, err_src := splat_goal_disc(walls, [2]int{12, 24}, 1.0, context.temp_allocator)
+    assert(err_src == .None)
+
+    iterations := solve_steady(&s, &src)
+    fmt.printf("steady solve: %d iterations\n", iterations)
+
+    n := int(s.field.rows * s.field.cols)
+    before := make_slice([]f32, n)
+    copy(before, s.field.data[:n])
+    peak := f32(0)
+    for value in before {
+        peak = max(peak, value)
+    }
+    assert(peak > 0, "the goal must produce heat")
+
+    step(&s, &src, 1)
+
+    change := f32(0)
+    for i in 0..<n {
+        change = max(change, abs(s.field.data[i] - before[i]))
+    }
+    assert(change < 1e-3 * peak, "one step must leave the solved field unchanged")
+    assert(cv.at(&s.field, 24, 0)^ == 0, "the wall must stay at zero heat")
 }

@@ -1,6 +1,7 @@
 package simulation
 
 import "core:math"
+import "../odin-opencv/buffers"
 import "../heat"
 import "../maps"
 import "../nav"
@@ -21,8 +22,6 @@ UNIT_COUNT           :: 100
 HEAT_SUBSTEPS        :: 2
 HEAT_RATE            :: 0.5
 HEAT_DECAY           :: 0.000002
-HEAT_SOURCE_RADIUS   :: f32(max(W, H))/2
-HEAT_SOURCE_STRENGTH :: 1.0
 GOAL_RADIUS          :: 1.0
 SPAWN_FRACTION       :: 0.2
 GOAL_SAMPLES         :: 128
@@ -51,10 +50,15 @@ Simulation :: struct {
     units:       cv.Mat(f32),
     units_next:  cv.Mat(f32),
     goal:        cv.Mat(f32),
+    map_img:     rl.Image,
     map_tex:     rl.Texture2D,
+    map_gray:    []u8,
     heat_img:    rl.Image,
     heat_tex:    rl.Texture2D,
     pipe:        ^Pipeline,
+    automata:    maps.Automata_Workspace,
+    goal_dist:   cv.Mat(i32),
+    goal_queue:  cv.Mat(i32),
 }
 
 make :: proc(dims: [2]int, generation: u64) -> Simulation {
@@ -62,9 +66,12 @@ make :: proc(dims: [2]int, generation: u64) -> Simulation {
         dims        = dims,
         generation  = generation,
         heat_img    = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
+        map_img     = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
     }
     s.heat_tex = rl.LoadTextureFromImage(s.heat_img)
     rl.SetTextureFilter(s.heat_tex, .BILINEAR)
+    s.map_tex = rl.LoadTextureFromImage(s.map_img)
+    rl.SetTextureFilter(s.map_tex, .POINT)
 
     reset(&s)
     return s
@@ -72,24 +79,87 @@ make :: proc(dims: [2]int, generation: u64) -> Simulation {
 
 reset :: proc(s: ^Simulation) {
     seed := SEED + s.generation
-    s.navmap = maps.cellular_automata(s.dims, seed)
-    s.heat   = heat.solver(s.navmap, HEAT_RATE, HEAT_DECAY)
-    s.units  = units_comb_filter(s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
-    goal_pos := goal_cell(s.navmap, s.units, seed, GOAL_SAMPLES)
-    s.goal = heat.splat_goal_disc(s.navmap, goal_pos, GOAL_RADIUS)
-    units_next, err_units_next := cv.mat_new(f32, int(s.units.rows), int(s.units.cols))
-    assert(err_units_next == .None)
-    s.units_next = units_next
-    wash := heat.splat_heat_source(s.navmap, goal_pos, HEAT_SOURCE_RADIUS, HEAT_SOURCE_STRENGTH)
-    heat.seed_source(&s.heat, wash)
-    s.flow = nav.make(s.navmap)
+    s.map_gray = nil
+    maps.cellular_automata(&s.navmap, s.dims, seed, &s.automata)
+    rebuild(s)
+}
+
+// rebuild rebuilds the heat, flow, units, and goal from the current navmap.
+rebuild :: proc(s: ^Simulation) {
+    seed := SEED + s.generation
+    heat.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    units_comb_filter(&s.units, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
+    buffers.resize(&s.goal_dist, s.dims[1], s.dims[0])
+    buffers.resize(&s.goal_queue, s.dims[1], s.dims[0])
+    goal_pos := goal_cell(s.navmap, s.units, seed, GOAL_SAMPLES, &s.goal_dist, &s.goal_queue)
+    heat.splat_goal_disc_into(&s.goal, s.navmap, goal_pos, GOAL_RADIUS)
+    buffers.resize(&s.units_next, int(s.units.rows), int(s.units.cols))
+    heat.solve_steady(&s.heat, &s.goal)
+    nav.flow_init(&s.flow, s.navmap)
     pipeline_setup(s)
     nav.update(&s.flow, &s.heat)
 
-    if s.map_tex.id != 0 {
-        rl.UnloadTexture(s.map_tex)
+    map_texture_update(s)
+}
+
+// load_map replaces the navmap with one sampled from a raylib image. The image is
+// converted to grayscale, resized to the grid, and thresholded: bright pixels become
+// walkable, dark pixels become obstacles.
+load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
+    // Resize to grid if needed
+    src := img
+    resized_u8: cv.Mat(u8)
+    if int(img.rows) != H || int(img.cols) != W {
+        cv.resize(&src, &resized_u8, W, H)
+    } else {
+        resized_u8 = img
     }
-    s.map_tex = map_texture(s.navmap)
+
+    // Convert to f32 for signed high-pass computation
+    resized := cv.Mat(f32){}
+    cv.convert_to(&resized_u8, &resized, cv.mat_type_of(f32), 1, 0)
+
+    // Low-pass: Gaussian blur
+    blurred := cv.Mat(f32){}
+    cv.gaussian_blur(&resized, &blurred, {9, 9}, {3.0, 3.0}, cv.BorderType.REFLECT_101)
+
+    // High-pass: original - blurred
+    neg_blurred := cv.Mat(f32){}
+    cv.convert_to(&blurred, &neg_blurred, cv.mat_type_of(f32), -1, 0)
+    highpass := cv.Mat(f32){}
+    cv.add(&resized, &neg_blurred, &highpass)
+
+    // Absolute value: max(highpass, -highpass)
+    neg_hp := cv.Mat(f32){}
+    cv.convert_to(&highpass, &neg_hp, cv.mat_type_of(f32), -1, 0)
+    abs_hp := cv.Mat(f32){}
+    cv.max(&highpass, &neg_hp, &abs_hp)
+
+    // Normalize to 0..255
+    max_val := f32(0)
+    for i in 0..<W * H {
+        if abs_hp.data[i] > max_val {
+            max_val = abs_hp.data[i]
+        }
+    }
+    if max_val < 1e-6 {
+        max_val = 1
+    }
+    cv.convert_to(&abs_hp, &abs_hp, cv.mat_type_of(f32), 255.0 / f64(max_val), 0)
+
+    buffers.resize(&s.navmap, H, W)
+    if s.map_gray == nil {
+        s.map_gray = make_slice([]u8, W * H)
+    }
+    for y in 0..<H {
+        for x in 0..<W {
+            val := u8(abs_hp.data[x + y * W])
+            s.map_gray[x + y * W] = val
+            s.navmap.data[x + y * W] = maps.WALKABLE if val > 32 else maps.OBSTACLE
+        }
+    }
+
+    rebuild(s)
 }
 
 regenerate :: proc(s: ^Simulation) {
@@ -110,9 +180,9 @@ pick :: proc(state: ^u64, n: int) -> int {
     return int(next_u64(state) % cast(u64)(n))
 }
 
-units_comb_filter :: proc(navmap: cv.Mat(f32), seed: u64, count: int, spawn_fraction: f32) -> cv.Mat(f32) {
-    comb, err := cv.mat_new(f32, int(navmap.rows), int(navmap.cols))
-    assert(err == .None)
+units_comb_filter :: proc(comb: ^cv.Mat(f32), navmap: cv.Mat(f32), seed: u64, count: int, spawn_fraction: f32) {
+    buffers.resize(comb, int(navmap.rows), int(navmap.cols))
+    cv.fill(comb, 0)
 
     band := max(1, int(f32(navmap.cols) * spawn_fraction))
     state := seed
@@ -131,21 +201,15 @@ units_comb_filter :: proc(navmap: cv.Mat(f32), seed: u64, count: int, spawn_frac
         placed += 1
     }
     assert(placed > 0, "spawn_comb: the spawn band must hold at least one walkable cell")
-    return comb
 }
 
-goal_cell :: proc(navmap: cv.Mat(f32), units: cv.Mat(f32), seed: u64, samples: int) -> [2]int {
+goal_cell :: proc(navmap: cv.Mat(f32), units: cv.Mat(f32), seed: u64, samples: int, dist, queue: ^cv.Mat(i32)) -> [2]int {
     w := int(navmap.cols)
     h := int(navmap.rows)
 
-    dist, err_dist := cv.mat_new(i32, h, w, context.temp_allocator)
-    assert(err_dist == .None)
     for i in 0..<w * h {
         dist.data[i] = -1
     }
-
-    queue, err_queue := cv.mat_new(i32, h, w, context.temp_allocator)
-    assert(err_queue == .None)
 
     tail := 0
     for i in 0..<w * h {
@@ -249,18 +313,30 @@ draw_markers :: proc(img: cv.Mat(f32), size: f32, color: rl.Color) {
     }
 }
 
-map_texture :: proc(a: cv.Mat(f32)) -> rl.Texture2D {
-    img := rl.GenImageColor(cast(i32)a.cols, cast(i32)a.rows, rl.BLACK)
-    pixels := cast([^]rl.Color)img.data
-    for y in 0..<int(a.rows) {
-        for x in 0..<int(a.cols) {
-            pixels[x + y * int(a.cols)] = a.data[x + y * int(a.cols)] == maps.WALKABLE ? rl.GRAY : rl.BLACK
+map_texture_update :: proc(s: ^Simulation) {
+    pixels := cast([^]rl.Color)s.map_img.data
+    if s.map_gray != nil {
+        // Show the original grayscale image
+        for y in 0..<s.dims[1] {
+            for x in 0..<s.dims[0] {
+                g := s.map_gray[x + y * s.dims[0]]
+                pixels[x + y * s.dims[0]] = rl.Color{g, g, g, 255}
+            }
+        }
+    } else {
+        // Default: binary walkable/obstacle
+        for y in 0..<s.dims[1] {
+            for x in 0..<s.dims[0] {
+                pixels[x + y * s.dims[0]] = s.navmap.data[x + y * s.dims[0]] == maps.WALKABLE ? rl.GRAY : rl.BLACK
+            }
         }
     }
-    tex := rl.LoadTextureFromImage(img)
-    rl.SetTextureFilter(tex, .POINT)
-    rl.UnloadImage(img)
-    return tex
+    // Unload old texture and create a new one from the updated image
+    if s.map_tex.id != 0 {
+        rl.UnloadTexture(s.map_tex)
+    }
+    s.map_tex = rl.LoadTextureFromImage(s.map_img)
+    rl.SetTextureFilter(s.map_tex, .POINT)
 }
 
 draw_flow_field :: proc(s: ^Simulation, camera: rl.Camera2D) {

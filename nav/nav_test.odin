@@ -66,6 +66,30 @@ walls_do_not_create_normal_gradient :: proc(t: ^testing.T) {
 }
 
 @(test)
+far_side_heat_does_not_leak_through_wall :: proc(t: ^testing.T) {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+    context.allocator = context.temp_allocator
+    walls := make_walls(9, 9)
+    for y in 0..<int(walls.rows) {
+        cv.at(&walls, 5, y)^ = maps.OBSTACLE
+    }
+
+    s := heat.solver(walls, 0.5, 0.0005, context.temp_allocator)
+    for y in 0..<int(walls.rows) {
+        for x in 0..<int(walls.cols) {
+            value := f32(4 - x) if x < 5 else f32(100)
+            cv.at(&s.field, x, y)^ = value
+        }
+    }
+
+    f := make(walls, context.temp_allocator)
+    update(&f, &s)
+
+    dir := cv.at(&f.field, 4, 4)^
+    assert(dir[0] < 0, "heat on the far side of a wall must not pull the flow into the wall")
+}
+
+@(test)
 broad_source_has_gradient_across_map :: proc(t: ^testing.T) {
     runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
     context.allocator = context.temp_allocator

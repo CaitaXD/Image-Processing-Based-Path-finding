@@ -1,5 +1,6 @@
 package simulation
 
+import "../odin-opencv/buffers"
 import cv "../odin-opencv"
 import "core:math"
 import "../heat"
@@ -30,16 +31,16 @@ pipeline_setup :: proc(s: ^Simulation) {
 	w := s.dims[0]
 	h := s.dims[1]
 
-	p.board = cv.mat_new(u8, h, w)
-	p.walkable = cv.mat_new(u8, h, w)
-	p.beyond = cv.mat_new(u8, h, w)
-	p.goal_inv = cv.mat_new(u8, h, w)
-	p.units_mask = cv.mat_new(u8, h, w)
-	p.goal_mask = cv.mat_new(u8, h, w)
-	p.wall_mask = cv.mat_new(u8, h, w)
+	buffers.resize(&p.board, h, w)
+	buffers.resize(&p.walkable, h, w)
+	buffers.resize(&p.beyond, h, w)
+	buffers.resize(&p.goal_inv, h, w)
+	buffers.resize(&p.units_mask, h, w)
+	buffers.resize(&p.goal_mask, h, w)
+	buffers.resize(&p.wall_mask, h, w)
 
-	p.map_x = cv.mat_new(f32, h, w)
-	p.map_y = cv.mat_new(f32, h, w)
+	buffers.resize(&p.map_x, h, w)
+	buffers.resize(&p.map_y, h, w)
 
 	p.units = s.units
 	p.scratch = s.units_next
@@ -217,7 +218,6 @@ pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 		target = &s.units
 	}
 
-	pipeline_masks(s)
 	pipeline_heat(s)
 	pipeline_flow(s)
 	resample_units(target, &s.units_next, s.navmap, &s.flow, &s.pipe.map_x, &s.pipe.map_y)

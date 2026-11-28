@@ -1,21 +1,32 @@
 package main
 
+import "core:fmt"
+import "core:math"
+import "core:os"
+import cv "odin-opencv"
 import sim "simulation"
 import rl "vendor:raylib"
-import "core:math"
 
 WINDOW_SCALE :: 3
 ZOOM_MAX     :: 64.0
 ZOOM_STEP    :: 1.2
 
 main :: proc() {
-    rl.InitWindow(1, 1, "Caverns")
-    rl.SetWindowState({.FULLSCREEN_MODE})
+    rl.InitWindow(800, 600, "Caverns")
     defer rl.CloseWindow()
     rl.SetTargetFPS(sim.FPS)
 
     dims := [2]int{sim.W, sim.H}
     s := sim.make(dims, 0)
+
+    if len(os.args) > 1 {
+        img, ok := cv.imread(fmt.ctprintf("%s", os.args[1]))
+        if ok {
+            sim.load_map(&s, img)
+        } else {
+            fmt.eprintln("Failed to load image:", os.args[1])
+        }
+    }
     defer {
         rl.UnloadTexture(s.map_tex)
         rl.UnloadTexture(s.heat_tex)
@@ -29,13 +40,24 @@ main :: proc() {
 
     camera := rl.Camera2D {
         target = {f32(dims[0]) / 2, f32(dims[1]) / 2},
-        zoom   = 1,
+        zoom   = 2,
     }
     record_camera: rl.Camera2D
 
     for !rl.WindowShouldClose() {
         if rl.IsKeyPressed(.R) && !recorder.active {
             sim.regenerate(&s)
+        }
+
+        if rl.IsFileDropped() {
+            dropped := rl.LoadDroppedFiles()
+            if dropped.count > 0 {
+                img, ok := cv.imread(dropped.paths[0])
+                rl.UnloadDroppedFiles(dropped)
+                if ok {
+                    sim.load_map(&s, img)
+                }
+            }
         }
 
         if rl.IsKeyPressed(.P) {
@@ -104,7 +126,8 @@ main :: proc() {
         sim.draw(&s, active_visualization, camera)
 
         rl.DrawText(rl.TextFormat("zoom: %.2fx", camera.zoom), 10, 10, 20, rl.WHITE)
-        rl.DrawText("Wheel: zoom   RMB/MMB: pan   Space: step   P: run/pause   R: regenerate   V: record all views from start   0: none   1: heat   2: flow", 10, 34, 16, rl.LIGHTGRAY)
+        rl.DrawText("Wheel: zoom   RMB/MMB: pan   Space: step   P: run/pause   R: regenerate   V: record   0: none   1: heat   2: flow   drag-and-drop: load image", 10, 34, 16, rl.LIGHTGRAY)
+
         if recorder.active {
             label := rl.TextFormat("REC all views %d/%d", recorder.frames, RECORD_SECONDS * sim.FPS)
             rl.DrawText(label, 10, 58, 16, rl.RED)

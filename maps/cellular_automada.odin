@@ -2,70 +2,63 @@ package maps
 
 import "base:runtime"
 import "core:math/rand"
+import "../odin-opencv/buffers"
 import cv "../odin-opencv"
 
 OBSTACLE :: f32(0)
 WALKABLE :: f32(1)
 
-cellular_automata :: proc(dims: [2]int, seed: u64, obstacle_rate:f32=0.45, relaxation_steps := 5) -> (g: cv.Mat(f32), err: runtime.Allocator_Error) #optional_allocator_error {
-    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+// The relaxation's scratch images. Every buffer is reused by later calls.
+Automata_Workspace :: struct {
+    neighbours:  cv.Mat(f32),
+    to_walkable: cv.Mat(f32),
+    to_obstacle: cv.Mat(f32),
+    unchanged:   cv.Mat(f32),
+    kept_value:  cv.Mat(f32),
+    tmp:         cv.Mat(f32),
+    ring:        cv.Mat(f32),
+}
+
+// cellular_automata writes the map into g, reusing g and the workspace.
+cellular_automata :: proc(g: ^cv.Mat(f32), dims: [2]int, seed: u64, ws: ^Automata_Workspace, obstacle_rate:f32=0.45, relaxation_steps := 5) {
+    buffers.resize(g, dims[1], dims[0])
+    buffers.resize(&ws.neighbours, dims[1], dims[0])
+    buffers.resize(&ws.to_walkable, dims[1], dims[0])
+    buffers.resize(&ws.to_obstacle, dims[1], dims[0])
+    buffers.resize(&ws.unchanged, dims[1], dims[0])
+    buffers.resize(&ws.kept_value, dims[1], dims[0])
+    buffers.resize(&ws.tmp, dims[1], dims[0])
+    buffers.resize(&ws.ring, 3, 3)
+    ring_values := [9]f32{1, 1, 1, 1, 0, 1, 1, 1, 1}
+    copy(ws.ring.data[:9], ring_values[:])
+
     r := rand.create(u64(seed))
     gen := runtime.default_random_generator(&r)
-    g = cv.mat_new(f32, dims[1], dims[0]) or_return
+    cv.fill(g, 0)
     for x in 0..<dims[0] {
         for y in 0..<dims[1] {
             noise := rand.float32(gen)
             if noise >= obstacle_rate {
-                cv.at(&g, x, y)^ = WALKABLE
+                cv.at(g, x, y)^ = WALKABLE
             }
         }
     }
 
-    tmp := cv.mat_new(f32, dims[1], dims[0], context.temp_allocator) or_return
-    
-    src := &g
-    dst := &tmp
-
+    src := g
+    dst := &ws.tmp
     for _ in 0..<relaxation_steps {
-        for x in 0..<dims[0] {
-            for y in 0..<dims[1] {
-                neighbors := kernel_sum(src, x, y)
-                current   := cv.at(src, x, y)^
-                
-                if neighbors > 4 {
-                    cv.at(dst, x, y)^ = WALKABLE
-                }
-                else if neighbors < 4 {
-                    cv.at(dst, x, y)^ = OBSTACLE
-                } 
-                else {
-                    cv.at(dst, x, y)^ = current 
-                }
-            }
-        }
+        cv.filter_2d(src, &ws.neighbours, &ws.ring)
+        cv.threshold(&ws.neighbours, &ws.to_walkable, 4.5, 1, .BINARY)
+        cv.threshold(&ws.neighbours, &ws.to_obstacle, 3.5, 1, .BINARY_INV)
+        cv.add(&ws.to_walkable, &ws.to_obstacle, &ws.unchanged)
+        cv.convert_to(&ws.unchanged, &ws.unchanged, cv.mat_type_of(f32), -1, 1)
+        cv.mul(&ws.unchanged, src, &ws.kept_value)
+        cv.add(&ws.to_walkable, &ws.kept_value, dst)
         src, dst = dst, src
     }
 
-    if src != &g {
+    if src != g {
         n := int(g.rows * g.cols)
         copy(g.data[:n], src.data[:n])
     }
-
-    return
-}
-
-@(private)
-kernel_sum :: proc(g: ^cv.Mat(f32), x, y: int, radious := 1) -> f32 {
-    sum: f32
-    for i in -radious..=radious {
-        for j in -radious..=radious {
-            if i == 0 && j == 0 do continue
-            nx := x + i
-            ny := y + j
-            if nx >= 0 && nx < int(g.cols) && ny >= 0 && ny < int(g.rows) {
-                sum += cv.at(g, nx, ny)^
-            }
-        }
-    }
-    return sum
 }

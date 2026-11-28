@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:math"
 import "core:testing"
 import "core:fmt"
+import "../odin-opencv/buffers"
 import "../heat"
 import "../maps"
 import "../nav"
@@ -19,25 +20,22 @@ pipeline_headless :: proc(seed: u64) -> (s: Simulation) {
 
 @(private)
 pipeline_headless_fill :: proc(s: ^Simulation, seed: u64) {
-    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
     context.allocator = context.temp_allocator
 	s.dims = {W, H}
 	s.generation = 0
-	s.navmap = maps.cellular_automata(s.dims, seed)
-	s.heat = heat.solver(s.navmap, HEAT_RATE, HEAT_DECAY)
+	maps.cellular_automata(&s.navmap, s.dims, seed, &s.automata)
+	heat.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
 
-	comb := units_comb_filter(s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
-	goal_pos := goal_cell(s.navmap, comb, seed, GOAL_SAMPLES)
-	s.goal = heat.splat_goal_disc(s.navmap, goal_pos, GOAL_RADIUS)
-	s.units = comb
-	next, err_next := cv.mat_new(f32, int(s.navmap.rows), int(s.navmap.cols), context.temp_allocator)
-	assert(err_next == .None)
-	s.units_next = next
+	units_comb_filter(&s.units, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
+	buffers.resize(&s.goal_dist, s.dims[1], s.dims[0])
+	buffers.resize(&s.goal_queue, s.dims[1], s.dims[0])
+	goal_pos := goal_cell(s.navmap, s.units, seed, GOAL_SAMPLES, &s.goal_dist, &s.goal_queue)
+	heat.splat_goal_disc_into(&s.goal, s.navmap, goal_pos, GOAL_RADIUS)
+	buffers.resize(&s.units_next, int(s.units.rows), int(s.units.cols))
 
-	wash := heat.splat_heat_source(s.navmap, goal_pos, HEAT_SOURCE_RADIUS, HEAT_SOURCE_STRENGTH, context.temp_allocator)
-	heat.seed_source(&s.heat, wash)
+	heat.solve_steady(&s.heat, &s.goal)
 
-	s.flow = nav.make(s.navmap)
+	nav.flow_init(&s.flow, s.navmap)
 	pipeline_setup(s)
 	nav.update(&s.flow, &s.heat)
 }

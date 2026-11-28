@@ -2,6 +2,8 @@ package heat
 
 import "base:runtime"
 import "core:math"
+import "../odin-opencv/buffers"
+import "../maps"
 import cv "../odin-opencv"
 
 HeatSolver :: struct {
@@ -9,12 +11,19 @@ HeatSolver :: struct {
     field:    cv.Mat(f32),
     coverage: cv.Mat(f32),
     kernel:   cv.Mat(f32),
+    inv_sqrt: cv.Mat(f32),
+    work_a:   cv.Mat(f32),
+    work_b:   cv.Mat(f32),
+    work_c:   cv.Mat(f32),
+    scratch:  [6]cv.Mat(f32),
+    mg:       [dynamic]MG_Level,
     keep:     f32,
     rate:     f32,
     decay:    f32,
 }
 
-solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) -> (s: HeatSolver, err: runtime.Allocator_Error) #optional_allocator_error {
+// solver_init sets s up for navmap, reusing every buffer it already owns.
+solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) {
     s.rate   = rate
     s.decay  = decay
     s.keep   = 1.0 - clamp(decay, 0.0, 1.0)
@@ -22,14 +31,14 @@ solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.alloc
     w := int(navmap.cols)
     h := int(navmap.rows)
 
-    s.field    = cv.mat_new(f32, h, w, allocator) or_return
-    s.navmap   = cv.mat_new(f32, h, w, allocator) or_return
-    s.coverage = cv.mat_new(f32, h, w, allocator) or_return
-    s.kernel   = kernel(rate, decay, allocator)   or_return
-    
+    buffers.resize(&s.field, h, w, allocator)
+    buffers.resize(&s.navmap, h, w, allocator)
+    buffers.resize(&s.coverage, h, w, allocator)
+    kernel_init(&s.kernel, rate, decay, allocator)
+
     copy(s.navmap.data[:w * h], navmap.data[:w * h])
 
-    filter := cv.Mat(f32)(s.kernel)
+    filter := s.kernel
 
     cv.filter_2d(&s.navmap, &s.coverage, &filter)
     cv.convert_to(&s.coverage, &s.coverage, cv.mat_type_of(f32), f64(1 / max(s.keep, f32(1e-6))))
@@ -38,6 +47,26 @@ solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.alloc
     cv.add(&s.coverage, &s.field, &s.coverage)
     cv.fill(&s.field, 0)
 
+    buffers.resize(&s.inv_sqrt, h, w, allocator)
+    for i in 0..<w * h {
+        s.inv_sqrt.data[i] = 0
+        if s.navmap.data[i] == maps.WALKABLE {
+            s.inv_sqrt.data[i] = 1 / math.sqrt(s.coverage.data[i])
+        }
+    }
+
+    buffers.resize(&s.work_a, h, w, allocator)
+    buffers.resize(&s.work_b, h, w, allocator)
+    buffers.resize(&s.work_c, h, w, allocator)
+    for i in 0..<len(s.scratch) {
+        buffers.resize(&s.scratch[i], h, w, allocator)
+    }
+
+    mg_setup(s, allocator)
+}
+
+solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) -> (s: HeatSolver, err: runtime.Allocator_Error) #optional_allocator_error {
+    solver_init(&s, navmap, rate, decay, allocator)
     return
 }
 
@@ -56,25 +85,37 @@ step :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), substeps: int) {
     }
 }
 
-splat_heat_source :: proc(navmap: cv.Mat(f32), pos: [2]int, sigma, strength: f32, allocator := context.allocator) -> (src: cv.Mat(f32), err: runtime.Allocator_Error) #optional_allocator_error {
-    src = cv.mat_new(f32, int(navmap.rows), int(navmap.cols), allocator) or_return
+// splat_heat_source_into writes the normalised source into src, which is reused.
+splat_heat_source_into :: proc(src: ^cv.Mat(f32), navmap: cv.Mat(f32), pos: [2]int, sigma, strength: f32, allocator := context.allocator) {
+    buffers.resize(src, int(navmap.rows), int(navmap.cols), allocator)
+    cv.fill(src, 0)
     if strength <= 0 do return
 
-    splat_clipped(&src, navmap, pos, sigma)
-    total := f32(cv.sum(&src))
+    splat_clipped(src, navmap, pos, sigma)
+    total := f32(cv.sum(src))
     if total <= 0 do return
 
-    cv.convert_to(&src, &src, cv.mat_type_of(f32), f64(strength / total))
+    cv.convert_to(src, src, cv.mat_type_of(f32), f64(strength / total))
+}
+
+splat_heat_source :: proc(navmap: cv.Mat(f32), pos: [2]int, sigma, strength: f32, allocator := context.allocator) -> (src: cv.Mat(f32), err: runtime.Allocator_Error) #optional_allocator_error {
+    splat_heat_source_into(&src, navmap, pos, sigma, strength, allocator)
     return
 }
 
-splat_goal_disc :: proc(walls: cv.Mat(f32), pos: [2]int, radius: f32, allocator := context.allocator) -> (src: cv.Mat(f32), err: runtime.Allocator_Error) #optional_allocator_error {
-    src = cv.mat_new(f32, int(walls.rows), int(walls.cols), allocator) or_return
+// splat_goal_disc_into writes the goal footprint into src, which is reused.
+splat_goal_disc_into :: proc(src: ^cv.Mat(f32), walls: cv.Mat(f32), pos: [2]int, radius: f32, allocator := context.allocator) {
+    buffers.resize(src, int(walls.rows), int(walls.cols), allocator)
+    cv.fill(src, 0)
     if radius <= 0 do return
 
-    peak := splat_clipped(&src, walls, pos, radius)
+    peak := splat_clipped(src, walls, pos, radius)
     cutoff := f64(peak) * 0.6065306597126334 * (1 - 1e-3)
-    cv.threshold(&src, &src, cutoff, 1, .BINARY)
+    cv.threshold(src, src, cutoff, 1, .BINARY)
+}
+
+splat_goal_disc :: proc(walls: cv.Mat(f32), pos: [2]int, radius: f32, allocator := context.allocator) -> (src: cv.Mat(f32), err: runtime.Allocator_Error) #optional_allocator_error {
+    splat_goal_disc_into(&src, walls, pos, radius, allocator)
     return
 }
 
