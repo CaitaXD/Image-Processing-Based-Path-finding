@@ -244,49 +244,18 @@ update_map :: proc(s: ^Simulation) {
     pipeline_setup(s)
     map_texture_update(s)
 
-    // Clamp units to walkable cells
-    for i in 0..<int(s.units.rows * s.units.cols) {
-        if s.units.data[i] > 0 && s.navmap.data[i] != maps.WALKABLE {
-            best := -1
-            best_dist := f32(1e9)
-            x := i % int(s.units.cols)
-            y := i / int(s.units.cols)
-            for j in 0..<int(s.units.rows * s.units.cols) {
-                if s.navmap.data[j] != maps.WALKABLE || s.units.data[j] > 0 {
-                    continue
-                }
-                jx := j % int(s.units.cols)
-                jy := j / int(s.units.cols)
-                dx := f32(x - jx)
-                dy := f32(y - jy)
-                d := dx * dx + dy * dy
-                if d < best_dist {
-                    best_dist = d
-                    best = j
-                }
-            }
-            if best >= 0 {
-                s.units.data[best] = s.units.data[i]
-                s.units.data[i] = 0
-            } else {
-                s.units.data[i] = 0
-            }
-        }
-    }
-
-    // Clamp goal to walkable cells
-    goal_has_walkable := false
+    // Keep units as-is; the mover skips non-walkable cells.
+    // Only move the goal if it's no longer on a walkable cell.
+    goal_ok := false
     for i in 0..<int(s.goal.rows * s.goal.cols) {
         if s.goal.data[i] > 0 && s.navmap.data[i] == maps.WALKABLE {
-            goal_has_walkable = true
+            goal_ok = true
             break
         }
     }
-    if !goal_has_walkable {
+    if !goal_ok {
         for i in 0..<int(s.goal.rows * s.goal.cols) {
-            if s.goal.data[i] > 0 {
-                s.goal.data[i] = 0
-            }
+            s.goal.data[i] = 0
         }
         for i in 0..<int(s.goal.rows * s.goal.cols) {
             if s.navmap.data[i] == maps.WALKABLE {
