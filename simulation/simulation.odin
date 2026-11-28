@@ -112,19 +112,13 @@ rebuild :: proc(s: ^Simulation) {
 // load_map replaces the navmap with one sampled from a raylib image. The image is
 // converted to grayscale, resized to the grid, and thresholded: bright pixels become
 // walkable, dark pixels become obstacles.
-load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
-    // Resize to grid if needed
-    src := img
-    resized_u8: cv.Mat(u8)
-    if int(img.rows) != H || int(img.cols) != W {
-        cv.resize(&src, &resized_u8, W, H)
-    } else {
-        resized_u8 = img
-    }
-
+// apply_highpass converts an image to a high-pass filtered navmap and grayscale display.
+// Returns the number of walkable cells.
+apply_highpass :: proc(s: ^Simulation, resized_u8: cv.Mat(u8)) -> int {
     // Convert to f32 for signed high-pass computation
+    src := resized_u8
     resized := cv.Mat(f32){}
-    cv.convert_to(&resized_u8, &resized, cv.mat_type_of(f32), 1, 0)
+    cv.convert_to(&src, &resized, cv.mat_type_of(f32), 1, 0)
 
     // Low-pass: Gaussian blur
     blurred := cv.Mat(f32){}
@@ -158,14 +152,33 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
     if s.map_gray == nil {
         s.map_gray = make_slice([]u8, W * H)
     }
+    walkable := 0
     for y in 0..<H {
         for x in 0..<W {
             val := u8(abs_hp.data[x + y * W])
             s.map_gray[x + y * W] = val
-            s.navmap.data[x + y * W] = maps.WALKABLE if val > 8 else maps.OBSTACLE
+            if val > 8 {
+                s.navmap.data[x + y * W] = maps.WALKABLE
+                walkable += 1
+            } else {
+                s.navmap.data[x + y * W] = maps.OBSTACLE
+            }
         }
     }
+    return walkable
+}
 
+load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
+    // Resize to grid if needed
+    src := img
+    resized: cv.Mat(u8)
+    if int(img.rows) != H || int(img.cols) != W {
+        cv.resize(&src, &resized, W, H)
+    } else {
+        resized = img
+    }
+
+    apply_highpass(s, resized)
     rebuild(s)
 }
 
@@ -213,19 +226,8 @@ advance_gif :: proc(s: ^Simulation) {
     } else {
         resized = frame
     }
-    has_walkable := false
-    for y in 0..<H {
-        for x in 0..<W {
-            s.map_gray[x + y * W] = resized.data[x + y * W]
-            if resized.data[x + y * W] > 64 {
-                s.navmap.data[x + y * W] = maps.WALKABLE
-                has_walkable = true
-            } else {
-                s.navmap.data[x + y * W] = maps.OBSTACLE
-            }
-        }
-    }
-    if !has_walkable {
+    walkable := apply_highpass(s, resized)
+    if walkable == 0 {
         // Skip this frame, try next
         s.gif_frame = (s.gif_frame + 1) % len(s.gif_frames)
         return
