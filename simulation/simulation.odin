@@ -178,8 +178,11 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
         resized = img
     }
 
-    apply_highpass(s, resized)
-    rebuild(s)
+    w := apply_highpass(s, resized)
+    if w == 0 {
+        return
+    }
+    update_map(s, true)
 }
 
 // load_gif reads all frames from a GIF file and sets up animated map playback.
@@ -238,9 +241,13 @@ advance_gif :: proc(s: ^Simulation) {
 // update_map updates the heat, flow, and map texture from the current navmap
 // without resetting units or goal. Units on obstacles are moved to the nearest
 // walkable cell.
-update_map :: proc(s: ^Simulation) {
+update_map :: proc(s: ^Simulation, solve := false) {
     heat.solver_update_navmap(&s.heat, s.navmap)
-    heat.solve_steady(&s.heat, &s.goal)
+    if solve {
+        heat.solve_steady(&s.heat, &s.goal)
+    } else {
+        heat.step(&s.heat, &s.goal, HEAT_SUBSTEPS)
+    }
     nav.flow_init(&s.flow, s.navmap)
     nav.update(&s.flow, &s.heat)
     pipeline_setup(s)
