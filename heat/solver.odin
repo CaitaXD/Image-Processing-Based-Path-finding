@@ -70,6 +70,33 @@ solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.alloc
     return
 }
 
+// solver_update_navmap updates the solver's navmap, coverage, and multigrid for a new
+// map without resetting the field. The caller should re-solve afterward.
+solver_update_navmap :: proc(s: ^HeatSolver, navmap: cv.Mat(f32)) {
+    assert(navmap.cols == s.navmap.cols && navmap.rows == s.navmap.rows)
+    w := int(navmap.cols)
+    h := int(navmap.rows)
+
+    copy(s.navmap.data[:w * h], navmap.data[:w * h])
+
+    filter := s.kernel
+    cv.filter_2d(&s.navmap, &s.coverage, &filter)
+    cv.convert_to(&s.coverage, &s.coverage, cv.mat_type_of(f32), f64(1 / max(s.keep, f32(1e-6))))
+
+    cv.threshold(&s.navmap, &s.field, 0, 1e-6, .BINARY_INV)
+    cv.add(&s.coverage, &s.field, &s.coverage)
+    // Don't reset the field - preserve existing heat values
+
+    for i in 0..<w * h {
+        s.inv_sqrt.data[i] = 0
+        if s.navmap.data[i] == maps.WALKABLE {
+            s.inv_sqrt.data[i] = 1 / math.sqrt(s.coverage.data[i])
+        }
+    }
+
+    mg_setup(s, context.allocator)
+}
+
 step :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), substeps: int) {
     assert(source == nil || (source.rows == s.field.rows && source.cols == s.field.cols))
 

@@ -166,7 +166,7 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
         }
     }
 
-    rebuild(s)
+    update_map(s)
 }
 
 // load_gif reads all frames from a GIF file and sets up animated map playback.
@@ -230,7 +230,71 @@ advance_gif :: proc(s: ^Simulation) {
         s.gif_frame = (s.gif_frame + 1) % len(s.gif_frames)
         return
     }
-    rebuild(s)
+    update_map(s)
+}
+
+// update_map updates the heat, flow, and map texture from the current navmap
+// without resetting units or goal. Units on obstacles are moved to the nearest
+// walkable cell.
+update_map :: proc(s: ^Simulation) {
+    heat.solver_update_navmap(&s.heat, s.navmap)
+    heat.solve_steady(&s.heat, &s.goal)
+    nav.flow_init(&s.flow, s.navmap)
+    nav.update(&s.flow, &s.heat)
+    pipeline_setup(s)
+    map_texture_update(s)
+
+    // Clamp units to walkable cells
+    for i in 0..<int(s.units.rows * s.units.cols) {
+        if s.units.data[i] > 0 && s.navmap.data[i] != maps.WALKABLE {
+            best := -1
+            best_dist := f32(1e9)
+            x := i % int(s.units.cols)
+            y := i / int(s.units.cols)
+            for j in 0..<int(s.units.rows * s.units.cols) {
+                if s.navmap.data[j] != maps.WALKABLE || s.units.data[j] > 0 {
+                    continue
+                }
+                jx := j % int(s.units.cols)
+                jy := j / int(s.units.cols)
+                dx := f32(x - jx)
+                dy := f32(y - jy)
+                d := dx * dx + dy * dy
+                if d < best_dist {
+                    best_dist = d
+                    best = j
+                }
+            }
+            if best >= 0 {
+                s.units.data[best] = s.units.data[i]
+                s.units.data[i] = 0
+            } else {
+                s.units.data[i] = 0
+            }
+        }
+    }
+
+    // Clamp goal to walkable cells
+    goal_has_walkable := false
+    for i in 0..<int(s.goal.rows * s.goal.cols) {
+        if s.goal.data[i] > 0 && s.navmap.data[i] == maps.WALKABLE {
+            goal_has_walkable = true
+            break
+        }
+    }
+    if !goal_has_walkable {
+        for i in 0..<int(s.goal.rows * s.goal.cols) {
+            if s.goal.data[i] > 0 {
+                s.goal.data[i] = 0
+            }
+        }
+        for i in 0..<int(s.goal.rows * s.goal.cols) {
+            if s.navmap.data[i] == maps.WALKABLE {
+                s.goal.data[i] = 1
+                break
+            }
+        }
+    }
 }
 
 regenerate :: proc(s: ^Simulation) {
