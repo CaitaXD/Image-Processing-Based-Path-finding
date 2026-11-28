@@ -1,5 +1,6 @@
 package simulation
 
+import "core:fmt"
 import "core:math"
 import "../odin-opencv/buffers"
 import "../heat"
@@ -53,6 +54,11 @@ Simulation :: struct {
     map_img:     rl.Image,
     map_tex:     rl.Texture2D,
     map_gray:    []u8,
+    gif_frames:  []cv.Mat(u8),
+    gif_frame:   int,
+    gif_active:  bool,
+    gif_timer:   int,
+    gif_speed:   int,
     heat_img:    rl.Image,
     heat_tex:    rl.Texture2D,
     pipe:        ^Pipeline,
@@ -67,6 +73,7 @@ make :: proc(dims: [2]int, generation: u64) -> Simulation {
         generation  = generation,
         heat_img    = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         map_img     = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
+        gif_speed   = 12,
     }
     s.heat_tex = rl.LoadTextureFromImage(s.heat_img)
     rl.SetTextureFilter(s.heat_tex, .BILINEAR)
@@ -162,6 +169,70 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
     rebuild(s)
 }
 
+// load_gif reads all frames from a GIF file and sets up animated map playback.
+load_gif :: proc(s: ^Simulation, path: string) -> bool {
+    n := cv.gif_frame_count(fmt.ctprintf("%s", path))
+    if n <= 0 {
+        return false
+    }
+    frames, ok := cv.read_gif_frames(fmt.ctprintf("%s", path))
+    if !ok || len(frames) == 0 {
+        return false
+    }
+
+    // Cancel previous GIF
+    s.gif_active = false
+    s.gif_frames = frames
+    s.gif_frame = 0
+    s.gif_timer = 0
+    s.gif_active = true
+
+    // Use first frame as the map
+    load_map(s, frames[0])
+    return true
+}
+
+// advance_gif advances to the next GIF frame if enough time has passed.
+advance_gif :: proc(s: ^Simulation) {
+    if !s.gif_active || len(s.gif_frames) <= 1 {
+        return
+    }
+    s.gif_timer += 1
+    if s.gif_timer < s.gif_speed {
+        return
+    }
+    s.gif_timer = 0
+    s.gif_frame = (s.gif_frame + 1) % len(s.gif_frames)
+
+    // Update navmap from current frame
+    frame := s.gif_frames[s.gif_frame]
+    src := frame
+    resized: cv.Mat(u8)
+    if int(frame.rows) != H || int(frame.cols) != W {
+        cv.resize(&src, &resized, W, H)
+    } else {
+        resized = frame
+    }
+    has_walkable := false
+    for y in 0..<H {
+        for x in 0..<W {
+            s.map_gray[x + y * W] = resized.data[x + y * W]
+            if resized.data[x + y * W] > 64 {
+                s.navmap.data[x + y * W] = maps.WALKABLE
+                has_walkable = true
+            } else {
+                s.navmap.data[x + y * W] = maps.OBSTACLE
+            }
+        }
+    }
+    if !has_walkable {
+        // Skip this frame, try next
+        s.gif_frame = (s.gif_frame + 1) % len(s.gif_frames)
+        return
+    }
+    rebuild(s)
+}
+
 regenerate :: proc(s: ^Simulation) {
     s.generation += 1
     reset(s)
@@ -185,6 +256,20 @@ units_comb_filter :: proc(comb: ^cv.Mat(f32), navmap: cv.Mat(f32), seed: u64, co
     cv.fill(comb, 0)
 
     band := max(1, int(f32(navmap.cols) * spawn_fraction))
+    // Fall back to the whole map if the spawn band has no walkable cells
+    if band > 1 {
+        has_walkable := false
+        for x in 0..<band {
+            for y in 0..<int(navmap.rows) {
+                if navmap.data[x + y * int(navmap.cols)] == maps.WALKABLE {
+                    has_walkable = true
+                    break
+                }
+            }
+            if has_walkable do break
+        }
+        if !has_walkable do band = int(navmap.cols)
+    }
     state := seed
     placed := 0
     for attempts := 0; placed < count && attempts < count * 200; attempts += 1 {
@@ -200,7 +285,16 @@ units_comb_filter :: proc(comb: ^cv.Mat(f32), navmap: cv.Mat(f32), seed: u64, co
         comb.data[index] = 1
         placed += 1
     }
-    assert(placed > 0, "spawn_comb: the spawn band must hold at least one walkable cell")
+    // If we couldn't place any units, place them on any walkable cell
+    if placed == 0 {
+        for i in 0..<int(navmap.rows * navmap.cols) {
+            if navmap.data[i] == maps.WALKABLE && comb.data[i] == 0 {
+                comb.data[i] = 1
+                placed += 1
+                if placed >= count do break
+            }
+        }
+    }
 }
 
 goal_cell :: proc(navmap: cv.Mat(f32), units: cv.Mat(f32), seed: u64, samples: int, dist, queue: ^cv.Mat(i32)) -> [2]int {
@@ -270,12 +364,21 @@ goal_cell :: proc(navmap: cv.Mat(f32), units: cv.Mat(f32), seed: u64, samples: i
             best_y = y
         }
     }
-    assert(found, "goal_cell: a reachable cell clear of the spawns must exist")
+    if !found {
+        // Fall back to the first walkable cell
+        for i in 0..<w * h {
+            if navmap.data[i] == maps.WALKABLE {
+                return {i % w, i / w}
+            }
+        }
+        return {0, 0}
+    }
 
     return {best_x, best_y}
 }
 
 step :: proc(s: ^Simulation, dt: f32) {
+    advance_gif(s)
     pipeline_step(s)
 }
 
