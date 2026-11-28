@@ -166,7 +166,7 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
         }
     }
 
-    update_map(s)
+    rebuild(s)
 }
 
 // load_gif reads all frames from a GIF file and sets up animated map playback.
