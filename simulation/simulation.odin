@@ -119,10 +119,19 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
     if s.map_gray == nil {
         s.map_gray = make_slice([]u8, W * H)
     }
+    // Find min and max for contrast stretching (normalize so lowest=0, highest=255)
+    min_val := u8(255)
+    max_val := u8(0)
+    for i in 0..<W * H {
+        v := resized_u8.data[i]
+        if v < min_val { min_val = v }
+        if v > max_val { max_val = v }
+    }
+    range := f32(max_val) - f32(min_val)
+    if range < 1 { range = 1 }
     for y in 0..<H {
         for x in 0..<W {
-            // Normalize grayscale to [0,1] then threshold at 0.5
-            val := f32(resized_u8.data[x + y * W]) / 255.0
+            val := (f32(resized_u8.data[x + y * W]) - f32(min_val)) / range
             s.map_gray[x + y * W] = u8(val * 255.0)
             s.navmap.data[x + y * W] = maps.WALKABLE if val > 0.5 else maps.OBSTACLE
         }
