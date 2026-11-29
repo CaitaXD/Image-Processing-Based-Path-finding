@@ -115,29 +115,25 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
         resized_u8 = img
     }
 
-    // Convert to f32
+    // Convert to f32 for signed high-pass computation
     resized := cv.Mat(f32){}
     cv.convert_to(&resized_u8, &resized, cv.mat_type_of(f32), 1, 0)
 
-    // Low-pass: Gaussian blur first
+    // Low-pass: Gaussian blur
     blurred := cv.Mat(f32){}
-    cv.gaussian_blur(&resized, &blurred, {5, 5}, {2.0, 2.0}, cv.BorderType.REFLECT_101)
+    cv.gaussian_blur(&resized, &blurred, {9, 9}, {3.0, 3.0}, cv.BorderType.REFLECT_101)
 
-    // 8-neighbour high-pass (Laplacian): kernel with -1 on all 8 neighbours and 8 at centre.
-    kernel := cv.Mat(f32){}
-    buffers.resize(&kernel, 3, 3)
-    kv := [9]f32{-1, -1, -1, -1, 8, -1, -1, -1, -1}
-    copy(kernel.data[:9], kv[:])
+    // High-pass: original - blurred
+    neg_blurred := cv.Mat(f32){}
+    cv.convert_to(&blurred, &neg_blurred, cv.mat_type_of(f32), -1, 0)
+    highpass := cv.Mat(f32){}
+    cv.add(&resized, &neg_blurred, &highpass)
 
-    // Apply the 8-neighbour Laplacian on the blurred image
-    hp := cv.Mat(f32){}
-    cv.filter_2d(&blurred, &hp, &kernel)
-
-    // Absolute value
+    // Absolute value: max(highpass, -highpass)
     neg_hp := cv.Mat(f32){}
-    cv.convert_to(&hp, &neg_hp, cv.mat_type_of(f32), -1, 0)
+    cv.convert_to(&highpass, &neg_hp, cv.mat_type_of(f32), -1, 0)
     abs_hp := cv.Mat(f32){}
-    cv.max(&hp, &neg_hp, &abs_hp)
+    cv.max(&highpass, &neg_hp, &abs_hp)
 
     // Normalize to 0..255
     max_val := f32(0)
