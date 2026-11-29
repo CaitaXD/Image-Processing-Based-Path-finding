@@ -132,7 +132,7 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
     for y in 0..<H {
         for x in 0..<W {
             val := (f32(resized_u8.data[x + y * W]) - f32(min_val)) / range
-            s.map_gray[x + y * W] = u8(val * 255.0)
+            s.map_gray[x + y * W] = 255 if val > 0.5 else 0
             s.navmap.data[x + y * W] = maps.WALKABLE if val > 0.5 else maps.OBSTACLE
         }
     }
@@ -294,7 +294,7 @@ draw_markers :: proc(img: cv.Mat(f32), size: f32, color: rl.Color) {
 map_texture_update :: proc(s: ^Simulation) {
     pixels := cast([^]rl.Color)s.map_img.data
     if s.map_gray != nil {
-        // Show the original grayscale image
+        // Show binary black/white
         for y in 0..<s.dims[1] {
             for x in 0..<s.dims[0] {
                 g := s.map_gray[x + y * s.dims[0]]
@@ -305,7 +305,7 @@ map_texture_update :: proc(s: ^Simulation) {
         // Default: binary walkable/obstacle
         for y in 0..<s.dims[1] {
             for x in 0..<s.dims[0] {
-                pixels[x + y * s.dims[0]] = s.navmap.data[x + y * s.dims[0]] == maps.WALKABLE ? rl.GRAY : rl.BLACK
+                pixels[x + y * s.dims[0]] = s.navmap.data[x + y * s.dims[0]] == maps.WALKABLE ? rl.WHITE : rl.BLACK
             }
         }
     }
