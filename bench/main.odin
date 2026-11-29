@@ -3,21 +3,41 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strconv"
+import cv "../odin-opencv"
 import sim "../simulation"
 
 MOVEMENT :: #config(BENCH_MOVEMENT, "heat")
 
 main :: proc() {
-	if len(os.args) != 3 {
-		fmt.eprintln("usage: bench <units> <frames>")
+	gpu := false
+	args := os.args[1:]
+	units_str := ""
+	frames_str := ""
+	for i := 0; i < len(args); i += 1 {
+		if args[i] == "--gpu" {
+			gpu = true
+			continue
+		}
+		if units_str == "" {
+			units_str = args[i]
+		} else if frames_str == "" {
+			frames_str = args[i]
+		}
+	}
+	if units_str == "" || frames_str == "" {
+		fmt.eprintln("usage: bench [--gpu] <units> <frames>")
 		os.exit(2)
 	}
 
-	units, units_ok := strconv.parse_int(os.args[1])
-	frames, frames_ok := strconv.parse_int(os.args[2])
+	units, units_ok := strconv.parse_int(units_str)
+	frames, frames_ok := strconv.parse_int(frames_str)
 	if !units_ok || !frames_ok {
 		fmt.eprintln("units and frames must be integers")
 		os.exit(2)
+	}
+
+	if gpu {
+		cv.ocl_setUseOpenCL(true)
 	}
 
 	movement := sim.Movement.HEAT

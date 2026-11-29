@@ -17,9 +17,14 @@ main :: proc() {
     rl.SetTargetFPS(sim.FPS)
 
     movement := sim.Movement.HEAT
+    gpu := false
     image_path := ""
     args := os.args[1:]
     for i := 0; i < len(args); i += 1 {
+        if args[i] == "--gpu" {
+            gpu = true
+            continue
+        }
         if args[i] != "--movement" {
             image_path = args[i]
             continue
@@ -40,6 +45,10 @@ main :: proc() {
             fmt.eprintln("unknown movement:", args[i])
             os.exit(2)
         }
+    }
+
+    if gpu {
+        cv.ocl_setUseOpenCL(true)
     }
 
     dims := [2]int{sim.W, sim.H}
