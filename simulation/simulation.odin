@@ -115,47 +115,16 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
         resized_u8 = img
     }
 
-    // Convert to f32 for signed high-pass computation
-    resized := cv.Mat(f32){}
-    cv.convert_to(&resized_u8, &resized, cv.mat_type_of(f32), 1, 0)
-
-    // Low-pass: Gaussian blur
-    blurred := cv.Mat(f32){}
-    cv.gaussian_blur(&resized, &blurred, {9, 9}, {3.0, 3.0}, cv.BorderType.REFLECT_101)
-
-    // High-pass: original - blurred
-    neg_blurred := cv.Mat(f32){}
-    cv.convert_to(&blurred, &neg_blurred, cv.mat_type_of(f32), -1, 0)
-    highpass := cv.Mat(f32){}
-    cv.add(&resized, &neg_blurred, &highpass)
-
-    // Absolute value: max(highpass, -highpass)
-    neg_hp := cv.Mat(f32){}
-    cv.convert_to(&highpass, &neg_hp, cv.mat_type_of(f32), -1, 0)
-    abs_hp := cv.Mat(f32){}
-    cv.max(&highpass, &neg_hp, &abs_hp)
-
-    // Normalize to 0..255
-    max_val := f32(0)
-    for i in 0..<W * H {
-        if abs_hp.data[i] > max_val {
-            max_val = abs_hp.data[i]
-        }
-    }
-    if max_val < 1e-6 {
-        max_val = 1
-    }
-    cv.convert_to(&abs_hp, &abs_hp, cv.mat_type_of(f32), 255.0 / f64(max_val), 0)
-
     buffers.resize(&s.navmap, H, W)
     if s.map_gray == nil {
         s.map_gray = make_slice([]u8, W * H)
     }
     for y in 0..<H {
         for x in 0..<W {
-            val := u8(abs_hp.data[x + y * W])
-            s.map_gray[x + y * W] = val
-            s.navmap.data[x + y * W] = maps.WALKABLE if val > 32 else maps.OBSTACLE
+            // Normalize grayscale to [0,1] then threshold at 0.5
+            val := f32(resized_u8.data[x + y * W]) / 255.0
+            s.map_gray[x + y * W] = u8(val * 255.0)
+            s.navmap.data[x + y * W] = maps.WALKABLE if val > 0.5 else maps.OBSTACLE
         }
     }
 
