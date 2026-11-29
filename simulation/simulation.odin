@@ -297,7 +297,9 @@ draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) 
     unit_size := max(1, UNIT_MARKER_PX / camera.zoom)
     goal_size := max(1, GOAL_MARKER_PX / camera.zoom)
     draw_markers(s.units, unit_size, rl.RED)
-    draw_markers(s.goal, goal_size, rl.BLUE)
+    // Draw the goal as a single marker at its centre, not the whole disc
+    corner := [2]f32{f32(s.goal_x) + 0.5, f32(s.goal_y) + 0.5} - {goal_size / 2, goal_size / 2}
+    rl.DrawRectangleV(corner, {goal_size, goal_size}, rl.BLUE)
     rl.EndMode2D()
 }
 
