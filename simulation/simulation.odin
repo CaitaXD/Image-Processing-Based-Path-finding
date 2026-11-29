@@ -50,6 +50,9 @@ Simulation :: struct {
     units:       cv.Mat(f32),
     units_next:  cv.Mat(f32),
     goal:        cv.Mat(f32),
+    goal_x:      int,
+    goal_y:      int,
+    rng_state:   u64,
     map_img:     rl.Image,
     map_tex:     rl.Texture2D,
     map_gray:    []u8,
@@ -92,6 +95,9 @@ rebuild :: proc(s: ^Simulation) {
     buffers.resize(&s.goal_dist, s.dims[1], s.dims[0])
     buffers.resize(&s.goal_queue, s.dims[1], s.dims[0])
     goal_pos := goal_cell(s.navmap, s.units, seed, GOAL_SAMPLES, &s.goal_dist, &s.goal_queue)
+    s.goal_x = goal_pos[0]
+    s.goal_y = goal_pos[1]
+    s.rng_state = seed
     heat.splat_goal_disc_into(&s.goal, s.navmap, goal_pos, GOAL_RADIUS)
     buffers.resize(&s.units_next, int(s.units.rows), int(s.units.cols))
     heat.solve_steady(&s.heat, &s.goal)
@@ -255,6 +261,22 @@ goal_cell :: proc(navmap: cv.Mat(f32), units: cv.Mat(f32), seed: u64, samples: i
 
 step :: proc(s: ^Simulation, dt: f32) {
     pipeline_step(s)
+}
+
+// move_goal performs one step of a random walk on the goal. It tries a random
+// direction and moves if the target cell is walkable.
+move_goal :: proc(s: ^Simulation) {
+    w := int(s.navmap.cols)
+    h := int(s.navmap.rows)
+    dirs := [4][2]int{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
+    idx := pick(&s.rng_state, 4)
+    nx := s.goal_x + dirs[idx][0]
+    ny := s.goal_y + dirs[idx][1]
+    if nx >= 0 && ny >= 0 && nx < w && ny < h && s.navmap.data[nx + ny * w] == maps.WALKABLE {
+        s.goal_x = nx
+        s.goal_y = ny
+        heat.splat_goal_disc_into(&s.goal, s.navmap, {nx, ny}, GOAL_RADIUS)
+    }
 }
 
 update_heat :: proc(s: ^Simulation) {
