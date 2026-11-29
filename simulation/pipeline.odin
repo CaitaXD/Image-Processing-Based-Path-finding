@@ -218,10 +218,8 @@ pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 		target = &s.units
 	}
 
-	if !s.gif_active {
-		pipeline_heat(s)
-		pipeline_flow(s)
-	}
+	pipeline_heat(s)
+	pipeline_flow(s)
 	resample_units(target, &s.units_next, s.navmap, &s.flow, &s.pipe.map_x, &s.pipe.map_y)
 }
 
