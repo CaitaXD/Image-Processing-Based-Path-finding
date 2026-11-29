@@ -16,15 +16,41 @@ main :: proc() {
     defer rl.CloseWindow()
     rl.SetTargetFPS(sim.FPS)
 
-    dims := [2]int{sim.W, sim.H}
-    s := sim.make(dims, 0)
+    movement := sim.Movement.HEAT
+    image_path := ""
+    args := os.args[1:]
+    for i := 0; i < len(args); i += 1 {
+        if args[i] != "--movement" {
+            image_path = args[i]
+            continue
+        }
+        if i + 1 >= len(args) {
+            fmt.eprintln("--movement needs one of: heat, geodesic, greedy")
+            os.exit(2)
+        }
+        i += 1
+        switch args[i] {
+        case "heat":
+            movement = sim.Movement.HEAT
+        case "geodesic":
+            movement = sim.Movement.GEODESIC
+        case "greedy":
+            movement = sim.Movement.GREEDY
+        case:
+            fmt.eprintln("unknown movement:", args[i])
+            os.exit(2)
+        }
+    }
 
-    if len(os.args) > 1 {
-        img, ok := cv.imread(fmt.ctprintf("%s", os.args[1]))
+    dims := [2]int{sim.W, sim.H}
+    s := sim.make(dims, 0, movement)
+
+    if image_path != "" {
+        img, ok := cv.imread(fmt.ctprintf("%s", image_path))
         if ok {
             sim.load_map(&s, img)
         } else {
-            fmt.eprintln("Failed to load image:", os.args[1])
+            fmt.eprintln("Failed to load image:", image_path)
         }
     }
     defer {

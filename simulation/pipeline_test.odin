@@ -16,14 +16,14 @@ pipeline_headless :: proc(seed: u64) -> (s: Simulation) {
 }
 
 @(private)
-pipeline_headless_fill :: proc(s: ^Simulation, seed: u64) {
+pipeline_headless_fill :: proc(s: ^Simulation, seed: u64, unit_count := UNIT_COUNT) {
     context.allocator = context.temp_allocator
 	s.dims = {W, H}
 	s.generation = 0
 	maps.cellular_automata(&s.navmap, s.dims, seed, &s.automata)
 	heat.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
 
-	units_comb_filter(&s.units, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
+	units_comb_filter(&s.units, s.navmap, seed, unit_count, SPAWN_FRACTION)
 	cv.realloc(&s.goal_dist, s.dims[1], s.dims[0])
 	cv.realloc(&s.goal_queue, s.dims[1], s.dims[0])
 	cv.realloc(&s.goal, s.dims[1], s.dims[0])

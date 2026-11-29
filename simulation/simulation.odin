@@ -24,7 +24,7 @@ HEAT_STEADY_TOL      :: f32(1e-1)
 HEAT_RATE            :: 0.8
 HEAT_DECAY           :: f32(1e-4)
 GOAL_COUNT           :: 10
-SPAWN_FRACTION       :: 0.2
+SPAWN_FRACTION       :: 0.5
 GOAL_SAMPLES         :: 128
 UNIT_SPEED           :: 12.0
 MAX_MOVE_STEP        :: 0.25
@@ -46,6 +46,7 @@ Simulation :: struct {
     generation:  u64,
     dims:        [2]int,
     heat:        heat.HeatSolver,
+    movement:    Movement,
     flow:        nav.FlowField,
     navmap:      cv.Mat(f32),
     units:       cv.Mat(f32),
@@ -64,10 +65,11 @@ Simulation :: struct {
     goal_queue:  cv.Mat(i32),
 }
 
-make :: proc(dims: [2]int, generation: u64) -> Simulation {
+make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT) -> Simulation {
     s := Simulation {
         dims        = dims,
         generation  = generation,
+        movement    = movement,
         heat_img    = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         map_img     = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
     }
@@ -89,7 +91,9 @@ reset :: proc(s: ^Simulation) {
 
 rebuild :: proc(s: ^Simulation) {
     seed := SEED + s.generation
-    heat.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    if s.movement != .GREEDY {
+        heat.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    }
     units_comb_filter(&s.units, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
     cv.realloc(&s.goal_dist, s.dims[1], s.dims[0])
     cv.realloc(&s.goal_queue, s.dims[1], s.dims[0])
@@ -109,10 +113,12 @@ rebuild :: proc(s: ^Simulation) {
     }
     s.rng_state = seed
     cv.realloc(&s.units_next, int(s.units.rows), int(s.units.cols))
-    heat.solve_steady(&s.heat, &s.goal)
-    nav.flow_init(&s.flow, s.navmap)
+    if s.movement != .GREEDY {
+        heat.solve_steady(&s.heat, &s.goal)
+        nav.flow_init(&s.flow, s.navmap)
+        nav.update(&s.flow, &s.heat)
+    }
     pipeline_setup(s)
-    nav.update(&s.flow, &s.heat)
 
     map_texture_update(s)
 }
@@ -276,7 +282,11 @@ update_heat :: proc(s: ^Simulation) {
 draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) {
     rl.BeginMode2D(camera)
     rl.DrawTextureEx(s.map_tex, {0, 0}, 0, 1, rl.WHITE)
-    switch visualization {
+    shown := visualization
+    if s.movement == .GREEDY {
+        shown = .NONE
+    }
+    switch shown {
     case .HEAT:
         rl.DrawTextureEx(s.heat_tex, {0, 0}, 0, 1, rl.WHITE)
     case .FLOW:

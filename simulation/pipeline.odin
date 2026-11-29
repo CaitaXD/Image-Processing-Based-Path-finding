@@ -20,6 +20,9 @@ Pipeline :: struct {
 
 	map_x:    cv.Mat(f32),
 	map_y:    cv.Mat(f32),
+
+	occupied: []bool,
+	reserved: []bool,
 }
 
 pipeline_setup :: proc(s: ^Simulation) {
@@ -43,6 +46,11 @@ pipeline_setup :: proc(s: ^Simulation) {
 
 	cv.realloc(&p.goal_scratch, h, w)
 	cv.realloc(&p.goal_flow, h, w)
+
+	if p.occupied == nil {
+		p.occupied = make_slice([]bool, w * h)
+		p.reserved = make_slice([]bool, w * h)
+	}
 }
 
 pipeline_masks :: proc(s: ^Simulation) {
@@ -211,12 +219,7 @@ resample_units :: proc(
 	units^, scratch^ = scratch^, units^
 }
 
-pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
-	target := units
-	if target == nil {
-		target = &s.units
-	}
-
+advect_goals :: proc(s: ^Simulation) {
 	s.frame += 1
 	p := s.pipe
 	w := int(s.navmap.cols)
@@ -241,10 +244,44 @@ pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 	}
 	gf := nav.FlowField{navmap = s.navmap, field = p.goal_flow}
 	resample_units(&s.goal, &p.goal_scratch, s.navmap, &gf, &p.map_x, &p.map_y)
+}
 
-	heat.solve_steady(&s.heat, &s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
-
-	pipeline_flow(s)
+move_units :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
+	p := s.pipe
 	resample_units(target, &s.units_next, s.navmap, &s.flow, &p.map_x, &p.map_y)
 }
 
+pipeline_heat_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
+	advect_goals(s)
+	pipeline_heat(s)
+	pipeline_flow(s)
+	move_units(s, target)
+}
+
+pipeline_geodesic_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
+	advect_goals(s)
+	geodesic_field(s)
+	pipeline_flow(s)
+	move_units(s, target)
+}
+
+pipeline_greedy_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
+	advect_goals(s)
+	greedy_move(s, target)
+}
+
+pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
+	target := units
+	if target == nil {
+		target = &s.units
+	}
+
+	switch s.movement {
+	case .HEAT:
+		pipeline_heat_step(s, target)
+	case .GEODESIC:
+		pipeline_geodesic_step(s, target)
+	case .GREEDY:
+		pipeline_greedy_step(s, target)
+	}
+}
