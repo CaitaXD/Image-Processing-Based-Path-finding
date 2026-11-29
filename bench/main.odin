@@ -3,8 +3,6 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strconv"
-import cv "../odin-opencv"
-import opencl "../odin-opencv/opencl"
 import sim "../simulation"
 
 MOVEMENT :: #config(BENCH_MOVEMENT, "heat")
@@ -38,7 +36,7 @@ main :: proc() {
 	}
 
 	if cuda {
-		opencl.ocl_setUseOpenCL(true)
+		// GPU acceleration not yet available (OpenCL kernels fail on NVIDIA)
 	}
 
 	movement := sim.Movement.HEAT
