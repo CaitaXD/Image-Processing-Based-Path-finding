@@ -4,18 +4,18 @@ import cv "../odin-opencv"
 
 MG_Level :: struct {
     w, h:        int,
-    coef:        [9]cv.Mat(f32),
+    coef:        [9]cv.UMat(f32),
     used:        [9]bool,
-    inv_diag:    cv.Mat(f32),
-    active:      cv.Mat(f32),
-    x, b, r:     cv.Mat(f32),
-    tmp:         cv.Mat(f32),
-    down:        cv.Mat(f32),
-    block:       cv.Mat(f32),
-    dec_x:       cv.Mat(f32),
-    dec_y:       cv.Mat(f32),
-    up_x:        cv.Mat(f32),
-    up_y:        cv.Mat(f32),
+    inv_diag:    cv.UMat(f32),
+    active:      cv.UMat(f32),
+    x, b, r:     cv.UMat(f32),
+    tmp:         cv.UMat(f32),
+    down:        cv.UMat(f32),
+    block:       cv.UMat(f32),
+    dec_x:       cv.UMat(f32),
+    dec_y:       cv.UMat(f32),
+    up_x:        cv.UMat(f32),
+    up_y:        cv.UMat(f32),
 }
 
 MG_COARSEST :: 4
@@ -177,7 +177,7 @@ mg_transfer_maps :: proc(f, c: ^MG_Level, allocator := context.allocator) {
 }
 
 @(private)
-mg_apply :: proc(f: ^MG_Level, x, out: ^cv.Mat(f32)) {
+mg_apply :: proc(f: ^MG_Level, x, out: ^cv.UMat(f32)) {
     cv.mul(&f.coef[4], x, out)
     for k in 0..<9 {
         if k == 4 || !f.used[k] do continue

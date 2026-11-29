@@ -137,9 +137,11 @@ decay_reduces_heat :: proc(t: ^testing.T) {
         s.field.data[i] = 1
     }
 
-    before := total_heat(s.field)
+    hf := cv.view_ptr(cast([^]f32)s.field.data, int(s.field.rows), int(s.field.cols))
+    before := total_heat(hf)
     step(&s, nil, 10)
-    after := total_heat(s.field)
+    hf2 := cv.view_ptr(cast([^]f32)s.field.data, int(s.field.rows), int(s.field.cols))
+    after := total_heat(hf2)
 
     assert(after < before * 0.5, "decay must reduce the field without sources")
 }
@@ -253,7 +255,8 @@ insulating_walls_leave_only_decay :: proc(t: ^testing.T) {
     keep := 1 - decay
     
     
-    assert(abs(total_heat(s.field) - keep * f32(walkable)) < 1e-2,
+    hf3 := cv.view_ptr(cast([^]f32)s.field.data, int(s.field.rows), int(s.field.cols))
+    assert(abs(total_heat(hf3) - keep * f32(walkable)) < 1e-2,
         "insulating walls must cost nothing: mass shrinks by keep alone")
 }
 

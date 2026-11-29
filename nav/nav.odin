@@ -47,8 +47,9 @@ make :: proc(walls: cv.Mat(f32), allocator := context.allocator) -> (f: FlowFiel
 update :: proc(f: ^FlowField, s: ^heat.HeatSolver) {
     assert(s.field.cols == f.navmap.cols && s.field.rows == f.navmap.rows)
 
-    central_diff(f, &s.field, 1, 0, &f.gx)
-    central_diff(f, &s.field, 0, 1, &f.gy)
+    u := cv.view_ptr(cast([^]f32)s.field.data, int(s.field.rows), int(s.field.cols))
+    central_diff(f, &u, 1, 0, &f.gx)
+    central_diff(f, &u, 0, 1, &f.gy)
     cv.magnitude(&f.gx, &f.gy, &f.mag)
     cv.max_scalar(&f.mag, 1e-30, &f.mag)
     cv.div(&f.gx, &f.mag, &f.lo)

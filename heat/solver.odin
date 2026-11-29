@@ -6,15 +6,15 @@ import "../maps"
 import cv "../odin-opencv"
 
 HeatSolver :: struct {
-    navmap:   cv.Mat(f32),
-    field:    cv.Mat(f32),
-    coverage: cv.Mat(f32),
-    kernel:   cv.Mat(f32),
-    inv_sqrt: cv.Mat(f32),
-    work_a:   cv.Mat(f32),
-    work_b:   cv.Mat(f32),
-    work_c:   cv.Mat(f32),
-    scratch:  [6]cv.Mat(f32),
+    navmap:   cv.UMat(f32),
+    field:    cv.UMat(f32),
+    coverage: cv.UMat(f32),
+    kernel:   cv.UMat(f32),
+    inv_sqrt: cv.UMat(f32),
+    work_a:   cv.UMat(f32),
+    work_b:   cv.UMat(f32),
+    work_c:   cv.UMat(f32),
+    scratch:  [6]cv.UMat(f32),
     mg:       [dynamic]MG_Level,
     keep:     f32,
     rate:     f32,
@@ -78,7 +78,8 @@ step :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), substeps: int) {
     for _ in 0..<substeps {
         diffuse(s)
         if source != nil {
-            cv.add(&s.field, source, &s.field)
+            copy(s.work_c.data[:int(s.field.rows*s.field.cols)], source.data[:int(source.rows*source.cols)])
+            cv.add(&s.field, &s.work_c, &s.field)
         }
     }
 }
@@ -118,7 +119,9 @@ splat_goal_disc :: proc(walls: cv.Mat(f32), pos: [2]int, radius: f32, allocator 
 seed_source :: proc(s: ^HeatSolver, source: cv.Mat(f32)) {
     assert(source.cols == s.field.cols && source.rows == s.field.rows)
 
-    src := source
+    n := int(s.field.rows * s.field.cols)
+    copy(s.work_c.data[:n], source.data[:n])
+    src := s.work_c
 
     if s.decay > 0 {
         cv.convert_to(&src, &s.field, cv.mat_type_of(f32), f64(1 / s.decay))

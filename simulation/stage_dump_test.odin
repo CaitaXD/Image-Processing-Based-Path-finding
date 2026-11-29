@@ -17,7 +17,8 @@ stage_dump_writes_pngs :: proc(t: ^testing.T) {
 	w := int(p.board.cols)
 	h := int(p.board.rows)
 
-	dump_scaled(t, dir, "00_heat_before", &s.heat.field, 0, max_value(cv.pixels(&s.heat.field)))
+	hf0 := cv.view_ptr(cast([^]f32)s.heat.field.data, int(s.heat.field.rows), int(s.heat.field.cols))
+	dump_scaled(t, dir, "00_heat_before", &hf0, 0, max_value(cv.pixels(&s.heat.field)))
 
 	pipeline_masks(&s)
 	dump_u8(t, dir, "01_board", &p.board, 85)
@@ -29,7 +30,8 @@ stage_dump_writes_pngs :: proc(t: ^testing.T) {
 	dump_u8(t, dir, "07_units_mask", &p.units_mask, 255)
 
 	pipeline_heat(&s)
-	dump_scaled(t, dir, "08_heat_after", &s.heat.field, 0, max_value(cv.pixels(&s.heat.field)))
+	hf1 := cv.view_ptr(cast([^]f32)s.heat.field.data, int(s.heat.field.rows), int(s.heat.field.cols))
+	dump_scaled(t, dir, "08_heat_after", &hf1, 0, max_value(cv.pixels(&s.heat.field)))
 
 	pipeline_flow(&s)
 	dump_scaled(t, dir, "09_flow_gx", &s.flow.gx, -1, 1)
