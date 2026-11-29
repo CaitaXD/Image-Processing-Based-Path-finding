@@ -20,11 +20,18 @@ main :: proc() {
     s := sim.make(dims, 0)
 
     if len(os.args) > 1 {
-        img, ok := cv.imread(fmt.ctprintf("%s", os.args[1]))
-        if ok {
-            sim.load_map(&s, img)
+        path := os.args[1]
+        if len(path) > 4 && (path[len(path)-4:] == ".gif" || path[len(path)-4:] == ".GIF") {
+            if !sim.load_gif(&s, path) {
+                fmt.eprintln("Failed to load GIF:", path)
+            }
         } else {
-            fmt.eprintln("Failed to load image:", os.args[1])
+            img, ok := cv.imread(fmt.ctprintf("%s", path))
+            if ok {
+                sim.load_map(&s, img)
+            } else {
+                fmt.eprintln("Failed to load image:", path)
+            }
         }
     }
     defer {
@@ -52,10 +59,17 @@ main :: proc() {
         if rl.IsFileDropped() {
             dropped := rl.LoadDroppedFiles()
             if dropped.count > 0 {
-                img, ok := cv.imread(dropped.paths[0])
+                path := string(dropped.paths[0])
                 rl.UnloadDroppedFiles(dropped)
-                if ok {
-                    sim.load_map(&s, img)
+                if len(path) > 4 && (path[len(path)-4:] == ".gif" || path[len(path)-4:] == ".GIF") {
+                    if !sim.load_gif(&s, path) {
+                        fmt.eprintln("Failed to load GIF:", path)
+                    }
+                } else {
+                    img, ok := cv.imread(fmt.ctprintf("%s", path))
+                    if ok {
+                        sim.load_map(&s, img)
+                    }
                 }
             }
         }
