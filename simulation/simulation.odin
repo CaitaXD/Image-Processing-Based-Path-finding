@@ -119,25 +119,37 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
     resized := cv.Mat(f32){}
     cv.convert_to(&resized_u8, &resized, cv.mat_type_of(f32), 1, 0)
 
-    // Sobel gradient magnitude (high-pass): sqrt(gx^2 + gy^2)
-    gx := cv.Mat(f32){}
-    gy := cv.Mat(f32){}
-    cv.gradient_x(&resized, &gx, cv.BorderType.REFLECT_101)
-    cv.gradient_y(&resized, &gy, cv.BorderType.REFLECT_101)
-    mag := cv.Mat(f32){}
-    cv.magnitude(&gx, &gy, &mag)
+    // Low-pass: Gaussian blur first
+    blurred := cv.Mat(f32){}
+    cv.gaussian_blur(&resized, &blurred, {5, 5}, {2.0, 2.0}, cv.BorderType.REFLECT_101)
+
+    // 8-neighbour high-pass (Laplacian): kernel with -1 on all 8 neighbours and 8 at centre.
+    kernel := cv.Mat(f32){}
+    buffers.resize(&kernel, 3, 3)
+    kv := [9]f32{-1, -1, -1, -1, 8, -1, -1, -1, -1}
+    copy(kernel.data[:9], kv[:])
+
+    // Apply the 8-neighbour Laplacian on the blurred image
+    hp := cv.Mat(f32){}
+    cv.filter_2d(&blurred, &hp, &kernel)
+
+    // Absolute value
+    neg_hp := cv.Mat(f32){}
+    cv.convert_to(&hp, &neg_hp, cv.mat_type_of(f32), -1, 0)
+    abs_hp := cv.Mat(f32){}
+    cv.max(&hp, &neg_hp, &abs_hp)
 
     // Normalize to 0..255
     max_val := f32(0)
     for i in 0..<W * H {
-        if mag.data[i] > max_val {
-            max_val = mag.data[i]
+        if abs_hp.data[i] > max_val {
+            max_val = abs_hp.data[i]
         }
     }
     if max_val < 1e-6 {
         max_val = 1
     }
-    cv.convert_to(&mag, &mag, cv.mat_type_of(f32), 255.0 / f64(max_val), 0)
+    cv.convert_to(&abs_hp, &abs_hp, cv.mat_type_of(f32), 255.0 / f64(max_val), 0)
 
     buffers.resize(&s.navmap, H, W)
     if s.map_gray == nil {
@@ -145,9 +157,9 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
     }
     for y in 0..<H {
         for x in 0..<W {
-            val := u8(mag.data[x + y * W])
+            val := u8(abs_hp.data[x + y * W])
             s.map_gray[x + y * W] = val
-            s.navmap.data[x + y * W] = maps.OBSTACLE if val > 32 else maps.WALKABLE
+            s.navmap.data[x + y * W] = maps.WALKABLE if val > 32 else maps.OBSTACLE
         }
     }
 
