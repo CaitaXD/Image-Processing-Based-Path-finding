@@ -15,7 +15,7 @@ FPS                  :: 24
 SIM_DT               :: f32(1.0 / FPS)
 
 UNIT_MARKER_PX :: 6
-GOAL_MARKER_PX :: 10
+GOAL_MARKER_PX :: 4
 
 SEED                 :: u64(42)
 UNIT_COUNT           :: 100
