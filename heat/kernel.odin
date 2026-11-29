@@ -2,7 +2,7 @@ package heat
 
 import cv "../odin-opencv"
 
-kernel_init :: proc(k: ^cv.UMat(f32), rate, decay: f32, allocator := context.allocator) {
+kernel_init :: proc(k: ^cv.Mat(f32), rate, decay: f32, allocator := context.allocator) {
     cv.realloc(k, 3, 3, allocator)
 
     keep := 1.0 - clamp(decay, 0.0, 1.0)

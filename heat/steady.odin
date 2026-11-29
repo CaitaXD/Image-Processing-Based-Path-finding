@@ -65,7 +65,7 @@ solve_steady :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol
 }
 
 @(private)
-apply_op :: proc(s: ^HeatSolver, vm, om: ^cv.UMat(f32)) {
+apply_op :: proc(s: ^HeatSolver, vm, om: ^cv.Mat(f32)) {
     cv.mul(&s.inv_sqrt, vm, &s.work_a)
     cv.filter_2d(&s.work_a, &s.work_b, &s.kernel)
     cv.mul(&s.inv_sqrt, &s.work_b, om)
@@ -74,19 +74,19 @@ apply_op :: proc(s: ^HeatSolver, vm, om: ^cv.UMat(f32)) {
 }
 
 @(private)
-vec_dot :: proc(s: ^HeatSolver, a, b: ^cv.UMat(f32)) -> f32 {
+vec_dot :: proc(s: ^HeatSolver, a, b: ^cv.Mat(f32)) -> f32 {
     cv.mul(a, b, &s.work_c)
     return f32(cv.sum(&s.work_c))
 }
 
 @(private)
-vec_axpy :: proc(s: ^HeatSolver, y: ^cv.UMat(f32), alpha: f32, x: ^cv.UMat(f32)) {
+vec_axpy :: proc(s: ^HeatSolver, y: ^cv.Mat(f32), alpha: f32, x: ^cv.Mat(f32)) {
     cv.convert_to(x, &s.work_c, cv.mat_type_of(f32), f64(alpha))
     cv.add(y, &s.work_c, y)
 }
 
 @(private)
-vec_scale_add :: proc(s: ^HeatSolver, y: ^cv.UMat(f32), beta: f32, x: ^cv.UMat(f32)) {
+vec_scale_add :: proc(s: ^HeatSolver, y: ^cv.Mat(f32), beta: f32, x: ^cv.Mat(f32)) {
     cv.convert_to(y, y, cv.mat_type_of(f32), f64(beta))
     cv.add(y, x, y)
 }

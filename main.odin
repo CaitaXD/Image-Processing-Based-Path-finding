@@ -47,10 +47,6 @@ main :: proc() {
         }
     }
 
-    if cuda {
-        cv.ocl_setUseOpenCL(true)
-    }
-
     dims := [2]int{sim.W, sim.H}
     s := sim.make(dims, 0, movement)
 
