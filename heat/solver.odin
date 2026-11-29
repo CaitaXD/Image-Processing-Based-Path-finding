@@ -21,7 +21,6 @@ HeatSolver :: struct {
     decay:    f32,
 }
 
-// solver_init sets s up for navmap, reusing every buffer it already owns.
 solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) {
     s.rate   = rate
     s.decay  = decay
@@ -84,7 +83,6 @@ step :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), substeps: int) {
     }
 }
 
-// splat_heat_source_into writes the normalised source into src, which is reused.
 splat_heat_source_into :: proc(src: ^cv.Mat(f32), navmap: cv.Mat(f32), pos: [2]int, sigma, strength: f32, allocator := context.allocator) {
     cv.realloc(src, int(navmap.rows), int(navmap.cols), allocator)
     cv.fill(src, 0)
@@ -102,7 +100,6 @@ splat_heat_source :: proc(navmap: cv.Mat(f32), pos: [2]int, sigma, strength: f32
     return
 }
 
-// splat_goal_disc_into writes the goal footprint into src, which is reused.
 splat_goal_disc_into :: proc(src: ^cv.Mat(f32), walls: cv.Mat(f32), pos: [2]int, radius: f32, allocator := context.allocator) {
     cv.realloc(src, int(walls.rows), int(walls.cols), allocator)
     cv.fill(src, 0)

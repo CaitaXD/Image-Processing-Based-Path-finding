@@ -5,10 +5,6 @@ import "core:os"
 import "core:testing"
 import cv "../odin-opencv"
 
-// Writes one 8-bit PNG per pipeline stage for a single frame of the seeded
-// fixture, in the order the frame runs them, so each OpenCV call can be shown
-// next to the image it produced. Output goes to slides/imagens/etapas/ (run
-// from the repository root).
 @(test)
 stage_dump_writes_pngs :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
@@ -101,9 +97,6 @@ dump_scaled :: proc(t: ^testing.T, dir, name: string, src: ^cv.Mat(f32), lo, hi:
 	dump_png(t, dir, name, &out)
 }
 
-// Shows where each cell's source pixel sits relative to itself: 128 means no
-// move, lighter/darker means the unit is pulled from further right/below or
-// further left/above.
 @(private)
 dump_displacement :: proc(t: ^testing.T, dir, name: string, map_src: ^cv.Mat(f32), axis: int) {
 	w := int(map_src.cols)

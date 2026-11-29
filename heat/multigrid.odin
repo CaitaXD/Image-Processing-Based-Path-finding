@@ -2,14 +2,6 @@ package heat
 
 import cv "../odin-opencv"
 
-// Multigrid for (I - N) v = b, with N = inv K inv on the walkable cells. Each level
-// stores its operator as nine coefficient images, one per 3x3 offset. Coarse levels
-// come from Galerkin 2x2 aggregation over the walkable cells. Walls are inactive: they
-// carry no unknown and stay at zero. Every buffer lives in the solver and is reused:
-// mg_setup reshapes a level only when the map size changes. Per iteration everything is
-// an OpenCV call: shifted copies and multiplies for the operator, a 2x2 block-sum filter
-// and a decimating remap for restriction, and a masked nearest remap for prolongation.
-
 MG_Level :: struct {
     w, h:        int,
     coef:        [9]cv.Mat(f32),
@@ -53,8 +45,6 @@ mg_level_ensure :: proc(l: ^MG_Level, w, h: int, allocator := context.allocator)
     copy(l.block.data[:9], block_values[:])
 }
 
-// mg_setup sizes the hierarchy for the solver's field and fills every level from the
-// current walkable mask and inverse square root coverage.
 @(private)
 mg_setup :: proc(s: ^HeatSolver, allocator := context.allocator) {
     context.allocator = allocator
@@ -186,7 +176,6 @@ mg_transfer_maps :: proc(f, c: ^MG_Level, allocator := context.allocator) {
     }
 }
 
-// out = (operator) x, one shifted copy per used offset.
 @(private)
 mg_apply :: proc(f: ^MG_Level, x, out: ^cv.Mat(f32)) {
     cv.mul(&f.coef[4], x, out)
@@ -251,7 +240,6 @@ mg_vcycle :: proc(levels: []MG_Level, l: int) {
     mg_smooth(f, MG_POST_SWEEPS)
 }
 
-// Approximates M^{-1} r with one V-cycle. Symmetric, so it can precondition CG.
 mg_precondition :: proc(levels: []MG_Level, r, z: []f32) {
     f := &levels[0]
     copy(f.b.data[:f.w * f.h], r)

@@ -337,7 +337,6 @@ padded :: proc(b: rl.Rectangle, p: f32) -> rl.Rectangle {
     return rl.Rectangle {b.x + p, b.y + p, b.width - 2 * p, b.height - 2 * p}
 }
 
-
 @(private)
 MeasurentType :: enum {
     Relative,

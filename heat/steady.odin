@@ -3,12 +3,6 @@ package heat
 import "core:math"
 import cv "../odin-opencv"
 
-// The steady state of step() satisfies u = A u + s, with A = kernel / coverage on
-// walkable cells. Writing v = u / inv_sqrt turns A into the symmetric N = inv K inv,
-// so (I - N) v = s / inv is symmetric positive definite. Conjugate gradient runs on
-// that system with one multigrid V-cycle as the preconditioner. The matrix-vector
-// product and the vector operations are OpenCV calls on views of the solver's vectors,
-// which live in s.scratch and are reused by every solve.
 solve_steady :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol := f32(1e-2)) -> int {
     assert(source.rows == s.field.rows && source.cols == s.field.cols)
 
@@ -70,7 +64,6 @@ solve_steady :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol
     return iterations
 }
 
-// out = (I - N) v, computed as v - inv * (K * (inv * v)).
 @(private)
 apply_op :: proc(s: ^HeatSolver, v, out: []f32) {
     w := int(s.field.cols)
@@ -95,7 +88,6 @@ vec_dot :: proc(s: ^HeatSolver, a, b: []f32) -> f32 {
     return f32(cv.sum(&s.work_c))
 }
 
-// y += alpha * x
 @(private)
 vec_axpy :: proc(s: ^HeatSolver, y: []f32, alpha: f32, x: []f32) {
     w := int(s.field.cols)
@@ -106,7 +98,6 @@ vec_axpy :: proc(s: ^HeatSolver, y: []f32, alpha: f32, x: []f32) {
     cv.add(&ym, &s.work_c, &ym)
 }
 
-// y = beta * y + x
 @(private)
 vec_scale_add :: proc(s: ^HeatSolver, y: []f32, beta: f32, x: []f32) {
     w := int(s.field.cols)

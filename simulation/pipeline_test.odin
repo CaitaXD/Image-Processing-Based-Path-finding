@@ -9,8 +9,6 @@ import "../maps"
 import "../nav"
 import cv "../odin-opencv"
 
-// Headless construction of the pipeline's images: no raylib textures, but the
-// same navmap/heat/goal/units the application builds in make()/reset().
 @(private)
 pipeline_headless :: proc(seed: u64) -> (s: Simulation) {
 	pipeline_headless_fill(&s, seed)
@@ -58,7 +56,6 @@ unit_mass :: proc(units: cv.Mat(f32)) -> f32 {
 	return total
 }
 
-// unit_centroid returns where the comb is and how much mass it carries.
 @(private)
 unit_centroid :: proc(units: cv.Mat(f32)) -> ([2]f32, f32) {
 	total := f32(0)
@@ -89,7 +86,6 @@ unit_support :: proc(units: cv.Mat(f32)) -> int {
 	return n
 }
 
-// goal_mass is the amount of unit mass sitting on the goal splat.
 @(private)
 unit_goal_mass :: proc(units, goal: cv.Mat(f32)) -> f32 {
 	total := f32(0)
@@ -99,8 +95,6 @@ unit_goal_mass :: proc(units, goal: cv.Mat(f32)) -> f32 {
 	return total
 }
 
-// goal_centroid is the centre of the goal splat (the destination the comb
-// should travel toward).
 @(private)
 goal_centroid :: proc(goal: cv.Mat(f32)) -> ([2]f32, int) {
 	sum := [2]f32{0, 0}
@@ -134,9 +128,9 @@ pipeline_keeps_the_images_alive :: proc(t: ^testing.T) {
 	s: Simulation
 	pipeline_headless_fill(&s, SEED)
 
-	// One frame with OpenCV: the heat image must stay finite, the flow field
-	// must be non-zero wherever the map is walkable, and the masks must agree
-	// with the navmap.
+	
+	
+	
 	pipeline_step(&s)
 
 	finite := true
@@ -171,10 +165,6 @@ pipeline_keeps_the_images_alive :: proc(t: ^testing.T) {
 	)
 }
 
-// The whole experiment: one image is thresholded into masks, diffused into a
-// heat field, differentiated into a Sobel vector field, wall-masked and used to
-// remap the unit image. The comb must advance toward the goal as a set of point
-// masses (one cell each) without losing mass.
 @(test)
 pipeline_units_travel_toward_the_goal :: proc(t: ^testing.T) {
     runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -215,8 +205,8 @@ pipeline_units_travel_toward_the_goal :: proc(t: ^testing.T) {
 		arrived_mass,
 	)
 
-	// The scatter remap is injective: every unit stays a single cell of mass 1
-	// and the total mass is conserved exactly.
+	
+	
 	testing.expect(t, support == UNIT_COUNT, "every unit must remain a point mass")
 	testing.expect(t, math.abs(end_mass - start_mass) < 0.01, "unit mass must be conserved")
 	testing.expect(
@@ -227,9 +217,6 @@ pipeline_units_travel_toward_the_goal :: proc(t: ^testing.T) {
 	testing.expect(t, arrived_frame >= 0, "some unit must reach the goal splat within the run")
 }
 
-// Follows the vector field from every walkable cell and counts how many walks
-// reach the goal splat. This measures the field itself, independently of where
-// the comb happens to start.
 @(test)
 pipeline_flow_basin :: proc(t: ^testing.T) {
     runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -291,8 +278,7 @@ pipeline_resample_moves_one_cell :: proc(t: ^testing.T) {
 	units, err_units := cv.mat_new(f32, size, size, context.temp_allocator)
 	scratch, err_scratch := cv.mat_new(f32, size, size, context.temp_allocator)
 	navmap, err_map := cv.mat_new(f32, size, size, context.temp_allocator)
-// resample_units reads only the navmap and the field, so the flow field is
-// assembled here rather than through nav.make, whose gradient scratch this test never runs.
+
 	flow_grid, err_flow := cv.mat_new([2]f32, size, size, context.temp_allocator)
 	map_x := cv.mat_new(f32, size, size, context.temp_allocator)
 	map_y := cv.mat_new(f32, size, size, context.temp_allocator)

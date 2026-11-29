@@ -19,7 +19,6 @@ FlowField :: struct {
     hi_wall:   cv.Mat(u8),
 }
 
-// flow_init sets f up for walls, reusing every buffer it already owns.
 flow_init :: proc(f: ^FlowField, walls: cv.Mat(f32), allocator := context.allocator) {
     f.navmap = walls
 
@@ -57,8 +56,6 @@ update :: proc(f: ^FlowField, s: ^heat.HeatSolver) {
     cv.merge(&f.lo, &f.hi, &f.field)
 }
 
-// Central difference along (dx, dy), with a wall neighbour replaced by the cell's own
-// value, so the difference across a wall is zero. Walls get zero gradient.
 @(private)
 central_diff :: proc(f: ^FlowField, u: ^cv.Mat(f32), dx, dy: int, out: ^cv.Mat(f32)) {
     cv.copy_to(u, &f.lo)

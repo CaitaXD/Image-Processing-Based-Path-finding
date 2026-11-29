@@ -196,9 +196,6 @@ source_ignores_walls :: proc(t: ^testing.T) {
     }
 }
 
-// A wall is an inert tap: the normalized convolution drops the missing neighbour from
-// both the sum and the count, so a constant field is a fixed point even beside geometry.
-// The cold-wall operator reported 0.875 here, that is the wall voting zero.
 @(test)
 wall_is_an_inert_neighbour :: proc(t: ^testing.T) {
     runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -217,16 +214,13 @@ wall_is_an_inert_neighbour :: proc(t: ^testing.T) {
 
     step(&s, nil, 1)
 
-    // The centre has three walkable neighbours of 1 and one wall arm: the sum loses
-    // rate / 4 and the coverage loses exactly the same amount of kernel weight.
+    
+    
     assert(abs(cv.at(&s.field, 1, 1)^ - 1) < 1e-6,
         "a wall must be an inert neighbour: the missing arm leaves both sum and count")
     assert(cv.at(&s.field, 1, 0)^ == 0, "the mask must keep the wall at zero")
 }
 
-// The whole image summed: with insulating walls the only sink is the decay, so a uniform
-// field loses exactly the factor keep per step and geometry costs nothing. Under the
-// cold-wall operator mass instead drained through every arm that landed on a wall.
 @(test)
 insulating_walls_leave_only_decay :: proc(t: ^testing.T) {
     runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -257,8 +251,8 @@ insulating_walls_leave_only_decay :: proc(t: ^testing.T) {
     step(&s, nil, 1)
 
     keep := 1 - decay
-    // Summing 456 f32 terms accumulates ~2e-3 of rounding on a total near 410, so the
-    // bound is 1e-2: the law being checked is exact, the summation is not.
+    
+    
     assert(abs(total_heat(s.field) - keep * f32(walkable)) < 1e-2,
         "insulating walls must cost nothing: mass shrinks by keep alone")
 }
@@ -279,16 +273,13 @@ isolated_cell_decays_by_keep_only :: proc(t: ^testing.T) {
 
     step(&s, nil, 1)
 
-    // Coverage is the centre tap alone, so the renormalization cancels it and decay is
-    // the only factor left: 0.9. The cold-wall operator gave 0.9 * (1 - rate) = 0.45,
-    // charging the cell for arms the walkable mask closes.
+    
+    
+    
     assert(abs(cv.at(&s.field, 1, 1)^ - 0.9) < 1e-6,
         "an isolated cell must decay by keep, not by the unused arms")
 }
 
-// The footprint the splat writes is pinned rather than eyeballed: radius is measured to
-// cell centres, so GOAL_RADIUS picks the sink region by cell count, and the same image is
-// the heat source.
 @(test)
 goal_image_footprint :: proc(t: ^testing.T) {
     runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()

@@ -7,7 +7,6 @@ import cv "../odin-opencv"
 OBSTACLE :: f32(0)
 WALKABLE :: f32(1)
 
-// The relaxation's scratch images. Every buffer is reused by later calls.
 Automata_Workspace :: struct {
     neighbours:  cv.Mat(f32),
     to_walkable: cv.Mat(f32),
@@ -18,7 +17,6 @@ Automata_Workspace :: struct {
     ring:        cv.Mat(f32),
 }
 
-// cellular_automata writes the map into g, reusing g and the workspace.
 cellular_automata :: proc(g: ^cv.Mat(f32), dims: [2]int, seed: u64, ws: ^Automata_Workspace, obstacle_rate:f32=0.45, relaxation_steps := 5) {
     cv.realloc(g, dims[1], dims[0])
     cv.realloc(&ws.neighbours, dims[1], dims[0])

@@ -87,16 +87,15 @@ reset :: proc(s: ^Simulation) {
     rebuild(s)
 }
 
-// rebuild rebuilds the heat, flow, units, and goal from the current navmap.
 rebuild :: proc(s: ^Simulation) {
     seed := SEED + s.generation
     heat.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
     units_comb_filter(&s.units, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
     cv.realloc(&s.goal_dist, s.dims[1], s.dims[0])
     cv.realloc(&s.goal_queue, s.dims[1], s.dims[0])
-    // Spawn several goals spread across the walkable area, each far from the units
-    // and from the previously chosen goals. Positions are used only locally to
-    // build the combined goal image; nothing is stored.
+    
+    
+    
     goal_units_buf, _ := cv.mat_new(f32, int(s.units.rows), int(s.units.cols), context.temp_allocator)
     copy(goal_units_buf.data[:int(s.units.rows*s.units.cols)], s.units.data[:int(s.units.rows*s.units.cols)])
     cv.realloc(&s.goal, s.dims[1], s.dims[0])
@@ -118,11 +117,8 @@ rebuild :: proc(s: ^Simulation) {
     map_texture_update(s)
 }
 
-// load_map replaces the navmap with one sampled from a raylib image. The image is
-// converted to grayscale, resized to the grid, and thresholded: bright pixels become
-// walkable, dark pixels become obstacles.
 load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
-    // Resize to grid if needed
+    
     src := img
     resized_u8: cv.Mat(u8)
     if int(img.rows) != H || int(img.cols) != W {
@@ -135,7 +131,7 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
     if s.map_gray == nil {
         s.map_gray = make_slice([]u8, W * H)
     }
-    // Find min and max for contrast stretching (normalize so lowest=0, highest=255)
+    
     min_val := u8(255)
     max_val := u8(0)
     for i in 0..<W * H {
@@ -273,8 +269,6 @@ step :: proc(s: ^Simulation, dt: f32) {
     pipeline_step(s)
 }
 
-
-
 update_heat :: proc(s: ^Simulation) {
     heat.update_texture(s.heat_tex, &s.heat_img, &s.heat)
 }
@@ -293,7 +287,7 @@ draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) 
     unit_size := max(1, UNIT_MARKER_PX / camera.zoom)
     goal_size := max(1, GOAL_MARKER_PX / camera.zoom)
     draw_markers(s.units, unit_size, rl.RED)
-    // Draw every cell of the (combined) goal image as a marker
+    
     draw_markers(s.goal, goal_size, rl.BLUE)
     rl.EndMode2D()
 }
@@ -313,7 +307,7 @@ draw_markers :: proc(img: cv.Mat(f32), size: f32, color: rl.Color) {
 map_texture_update :: proc(s: ^Simulation) {
     pixels := cast([^]rl.Color)s.map_img.data
     if s.map_gray != nil {
-        // Show binary black/white
+        
         for y in 0..<s.dims[1] {
             for x in 0..<s.dims[0] {
                 g := s.map_gray[x + y * s.dims[0]]
@@ -321,14 +315,14 @@ map_texture_update :: proc(s: ^Simulation) {
             }
         }
     } else {
-        // Default: binary walkable/obstacle
+        
         for y in 0..<s.dims[1] {
             for x in 0..<s.dims[0] {
                 pixels[x + y * s.dims[0]] = s.navmap.data[x + y * s.dims[0]] == maps.WALKABLE ? rl.WHITE : rl.BLACK
             }
         }
     }
-    // Unload old texture and create a new one from the updated image
+    
     if s.map_tex.id != 0 {
         rl.UnloadTexture(s.map_tex)
     }
