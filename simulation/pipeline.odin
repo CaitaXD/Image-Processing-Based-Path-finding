@@ -15,9 +15,6 @@ Pipeline :: struct {
 	goal_mask:  cv.Mat(u8),
 	wall_mask:  cv.Mat(u8),
 
-	units:   cv.Mat(f32),
-	scratch: cv.Mat(f32),
-
 	goal_scratch: cv.Mat(f32),
 	goal_flow:    cv.Mat([2]f32),
 
@@ -46,9 +43,6 @@ pipeline_setup :: proc(s: ^Simulation) {
 
 	cv.realloc(&p.goal_scratch, h, w)
 	cv.realloc(&p.goal_flow, h, w)
-
-	p.units = s.units
-	p.scratch = s.units_next
 }
 
 pipeline_masks :: proc(s: ^Simulation) {
@@ -214,7 +208,7 @@ resample_units :: proc(
 	}
 
 	cv.resample(units, scratch, map_x, map_y, cv.INTER_NEAREST)
-	copy(units.data[:w * h], scratch.data[:w * h])
+	units^, scratch^ = scratch^, units^
 }
 
 pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
