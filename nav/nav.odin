@@ -1,7 +1,6 @@
 package nav
 
 import "base:runtime"
-import "../odin-opencv/buffers"
 import "../heat"
 import "../maps"
 import cv "../odin-opencv"
@@ -27,16 +26,16 @@ flow_init :: proc(f: ^FlowField, walls: cv.Mat(f32), allocator := context.alloca
     w := int(walls.cols)
     h := int(walls.rows)
 
-    buffers.resize(&f.field, h, w, allocator)
-    buffers.resize(&f.gx, h, w, allocator)
-    buffers.resize(&f.gy, h, w, allocator)
-    buffers.resize(&f.mag, h, w, allocator)
-    buffers.resize(&f.wall_mask, h, w, allocator)
-    buffers.resize(&f.lo, h, w, allocator)
-    buffers.resize(&f.hi, h, w, allocator)
-    buffers.resize(&f.tmp, h, w, allocator)
-    buffers.resize(&f.lo_wall, h, w, allocator)
-    buffers.resize(&f.hi_wall, h, w, allocator)
+    cv.realloc(&f.field, h, w, allocator)
+    cv.realloc(&f.gx, h, w, allocator)
+    cv.realloc(&f.gy, h, w, allocator)
+    cv.realloc(&f.mag, h, w, allocator)
+    cv.realloc(&f.wall_mask, h, w, allocator)
+    cv.realloc(&f.lo, h, w, allocator)
+    cv.realloc(&f.hi, h, w, allocator)
+    cv.realloc(&f.tmp, h, w, allocator)
+    cv.realloc(&f.lo_wall, h, w, allocator)
+    cv.realloc(&f.hi_wall, h, w, allocator)
 
     prepare(f)
 }

@@ -1,6 +1,5 @@
 package simulation
 
-import "../odin-opencv/buffers"
 import cv "../odin-opencv"
 import "core:math"
 import "../heat"
@@ -19,6 +18,9 @@ Pipeline :: struct {
 	units:   cv.Mat(f32),
 	scratch: cv.Mat(f32),
 
+	goal_scratch: cv.Mat(f32),
+	goal_flow:    cv.Mat([2]f32),
+
 	map_x:    cv.Mat(f32),
 	map_y:    cv.Mat(f32),
 }
@@ -31,16 +33,19 @@ pipeline_setup :: proc(s: ^Simulation) {
 	w := s.dims[0]
 	h := s.dims[1]
 
-	buffers.resize(&p.board, h, w)
-	buffers.resize(&p.walkable, h, w)
-	buffers.resize(&p.beyond, h, w)
-	buffers.resize(&p.goal_inv, h, w)
-	buffers.resize(&p.units_mask, h, w)
-	buffers.resize(&p.goal_mask, h, w)
-	buffers.resize(&p.wall_mask, h, w)
+	cv.realloc(&p.board, h, w)
+	cv.realloc(&p.walkable, h, w)
+	cv.realloc(&p.beyond, h, w)
+	cv.realloc(&p.goal_inv, h, w)
+	cv.realloc(&p.units_mask, h, w)
+	cv.realloc(&p.goal_mask, h, w)
+	cv.realloc(&p.wall_mask, h, w)
 
-	buffers.resize(&p.map_x, h, w)
-	buffers.resize(&p.map_y, h, w)
+	cv.realloc(&p.map_x, h, w)
+	cv.realloc(&p.map_y, h, w)
+
+	cv.realloc(&p.goal_scratch, h, w)
+	cv.realloc(&p.goal_flow, h, w)
 
 	p.units = s.units
 	p.scratch = s.units_next
@@ -73,7 +78,7 @@ pipeline_masks :: proc(s: ^Simulation) {
 }
 
 pipeline_heat :: proc(s: ^Simulation) {
-	heat.step(&s.heat, &s.goal, HEAT_SUBSTEPS)
+	heat.solve_steady(&s.heat, &s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
 }
 
 pipeline_flow :: proc(s: ^Simulation) {
@@ -218,9 +223,34 @@ pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 		target = &s.units
 	}
 
-	move_goal(s)
-	pipeline_heat(s)
+	s.frame += 1
+	p := s.pipe
+	w := int(s.navmap.cols)
+	h := int(s.navmap.rows)
+
+	t := f32(s.frame) * 0.03
+	for y in 0..<h {
+		for x in 0..<w {
+			if s.navmap.data[x + y * w] != maps.WALKABLE {
+				p.goal_flow.data[x + y * w] = {0, 0}
+				continue
+			}
+			fx := f32(x)
+			fy := f32(y)
+			cx := fx - f32(w) / 2
+			cy := fy - f32(h) / 2
+			angle := math.sin(fx/25.0 + t) * math.cos(fy/25.0 - t) * math.PI
+			angle += math.atan2(cy, cx) * 0.6
+			angle += t * 0.5
+			p.goal_flow.data[x + y * w] = {math.cos(angle), math.sin(angle)}
+		}
+	}
+	gf := nav.FlowField{navmap = s.navmap, field = p.goal_flow}
+	resample_units(&s.goal, &p.goal_scratch, s.navmap, &gf, &p.map_x, &p.map_y)
+
+	heat.solve_steady(&s.heat, &s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+
 	pipeline_flow(s)
-	resample_units(target, &s.units_next, s.navmap, &s.flow, &s.pipe.map_x, &s.pipe.map_y)
+	resample_units(target, &s.units_next, s.navmap, &s.flow, &p.map_x, &p.map_y)
 }
 

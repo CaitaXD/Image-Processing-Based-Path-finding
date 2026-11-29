@@ -4,7 +4,6 @@ import "base:runtime"
 import "core:math"
 import "core:testing"
 import "core:fmt"
-import "../odin-opencv/buffers"
 import "../heat"
 import "../maps"
 import "../nav"
@@ -27,16 +26,21 @@ pipeline_headless_fill :: proc(s: ^Simulation, seed: u64) {
 	heat.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
 
 	units_comb_filter(&s.units, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
-	buffers.resize(&s.goal_dist, s.dims[1], s.dims[0])
-	buffers.resize(&s.goal_queue, s.dims[1], s.dims[0])
-	goal_pos := goal_cell(s.navmap, s.units, seed, GOAL_SAMPLES, &s.goal_dist, &s.goal_queue)
-	s.goal_x = goal_pos[0]
-	s.goal_y = goal_pos[1]
-	s.goal_dx = 0
-	s.goal_dy = 0
+	cv.realloc(&s.goal_dist, s.dims[1], s.dims[0])
+	cv.realloc(&s.goal_queue, s.dims[1], s.dims[0])
+	cv.realloc(&s.goal, s.dims[1], s.dims[0])
+	cv.fill(&s.goal, 0)
+	goal_units_buf, _ := cv.mat_new(f32, int(s.units.rows), int(s.units.cols), context.temp_allocator)
+	copy(goal_units_buf.data[:int(s.units.rows*s.units.cols)], s.units.data[:int(s.units.rows*s.units.cols)])
+	for g in 0..<GOAL_COUNT {
+		goal_pos := goal_cell(s.navmap, goal_units_buf, seed + u64(g)*97, GOAL_SAMPLES, &s.goal_dist, &s.goal_queue)
+		if goal_pos[0] >= 0 && goal_pos[1] >= 0 {
+			goal_units_buf.data[goal_pos[0] + goal_pos[1]*int(s.navmap.cols)] = 1
+			s.goal.data[goal_pos[0] + goal_pos[1]*int(s.navmap.cols)] = 1
+		}
+	}
 	s.rng_state = seed
-	heat.splat_goal_disc_into(&s.goal, s.navmap, goal_pos, GOAL_RADIUS)
-	buffers.resize(&s.units_next, int(s.units.rows), int(s.units.cols))
+	cv.realloc(&s.units_next, int(s.units.rows), int(s.units.cols))
 
 	heat.solve_steady(&s.heat, &s.goal)
 

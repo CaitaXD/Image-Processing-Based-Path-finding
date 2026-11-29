@@ -2,7 +2,6 @@ package maps
 
 import "base:runtime"
 import "core:math/rand"
-import "../odin-opencv/buffers"
 import cv "../odin-opencv"
 
 OBSTACLE :: f32(0)
@@ -21,14 +20,14 @@ Automata_Workspace :: struct {
 
 // cellular_automata writes the map into g, reusing g and the workspace.
 cellular_automata :: proc(g: ^cv.Mat(f32), dims: [2]int, seed: u64, ws: ^Automata_Workspace, obstacle_rate:f32=0.45, relaxation_steps := 5) {
-    buffers.resize(g, dims[1], dims[0])
-    buffers.resize(&ws.neighbours, dims[1], dims[0])
-    buffers.resize(&ws.to_walkable, dims[1], dims[0])
-    buffers.resize(&ws.to_obstacle, dims[1], dims[0])
-    buffers.resize(&ws.unchanged, dims[1], dims[0])
-    buffers.resize(&ws.kept_value, dims[1], dims[0])
-    buffers.resize(&ws.tmp, dims[1], dims[0])
-    buffers.resize(&ws.ring, 3, 3)
+    cv.realloc(g, dims[1], dims[0])
+    cv.realloc(&ws.neighbours, dims[1], dims[0])
+    cv.realloc(&ws.to_walkable, dims[1], dims[0])
+    cv.realloc(&ws.to_obstacle, dims[1], dims[0])
+    cv.realloc(&ws.unchanged, dims[1], dims[0])
+    cv.realloc(&ws.kept_value, dims[1], dims[0])
+    cv.realloc(&ws.tmp, dims[1], dims[0])
+    cv.realloc(&ws.ring, 3, 3)
     ring_values := [9]f32{1, 1, 1, 1, 0, 1, 1, 1, 1}
     copy(ws.ring.data[:9], ring_values[:])
 

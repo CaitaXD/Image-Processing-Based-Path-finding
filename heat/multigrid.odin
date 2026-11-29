@@ -1,6 +1,5 @@
 package heat
 
-import "../odin-opencv/buffers"
 import cv "../odin-opencv"
 
 // Multigrid for (I - N) v = b, with N = inv K inv on the walkable cells. Each level
@@ -37,19 +36,19 @@ MG_COARSE_SWEEPS :: 40
 mg_level_ensure :: proc(l: ^MG_Level, w, h: int, allocator := context.allocator) {
     l.w = w
     l.h = h
-    buffers.resize(&l.inv_diag, h, w, allocator)
-    buffers.resize(&l.active, h, w, allocator)
-    buffers.resize(&l.x, h, w, allocator)
-    buffers.resize(&l.b, h, w, allocator)
-    buffers.resize(&l.r, h, w, allocator)
-    buffers.resize(&l.tmp, h, w, allocator)
-    buffers.resize(&l.down, h, w, allocator)
-    buffers.resize(&l.up_x, h, w, allocator)
-    buffers.resize(&l.up_y, h, w, allocator)
+    cv.realloc(&l.inv_diag, h, w, allocator)
+    cv.realloc(&l.active, h, w, allocator)
+    cv.realloc(&l.x, h, w, allocator)
+    cv.realloc(&l.b, h, w, allocator)
+    cv.realloc(&l.r, h, w, allocator)
+    cv.realloc(&l.tmp, h, w, allocator)
+    cv.realloc(&l.down, h, w, allocator)
+    cv.realloc(&l.up_x, h, w, allocator)
+    cv.realloc(&l.up_y, h, w, allocator)
     for k in 0..<9 {
-        buffers.resize(&l.coef[k], h, w, allocator)
+        cv.realloc(&l.coef[k], h, w, allocator)
     }
-    buffers.resize(&l.block, 3, 3, allocator)
+    cv.realloc(&l.block, 3, 3, allocator)
     block_values := [9]f32{0, 0, 0, 0, 1, 1, 0, 1, 1}
     copy(l.block.data[:9], block_values[:])
 }
@@ -170,8 +169,8 @@ mg_coarsen :: proc(f, c: ^MG_Level) {
 
 @(private)
 mg_transfer_maps :: proc(f, c: ^MG_Level, allocator := context.allocator) {
-    buffers.resize(&f.dec_x, c.h, c.w, allocator)
-    buffers.resize(&f.dec_y, c.h, c.w, allocator)
+    cv.realloc(&f.dec_x, c.h, c.w, allocator)
+    cv.realloc(&f.dec_y, c.h, c.w, allocator)
     for y in 0..<c.h {
         for x in 0..<c.w {
             f.dec_x.data[x + y * c.w] = f32(2 * x)

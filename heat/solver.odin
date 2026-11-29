@@ -2,7 +2,6 @@ package heat
 
 import "base:runtime"
 import "core:math"
-import "../odin-opencv/buffers"
 import "../maps"
 import cv "../odin-opencv"
 
@@ -31,9 +30,9 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     w := int(navmap.cols)
     h := int(navmap.rows)
 
-    buffers.resize(&s.field, h, w, allocator)
-    buffers.resize(&s.navmap, h, w, allocator)
-    buffers.resize(&s.coverage, h, w, allocator)
+    cv.realloc(&s.field, h, w, allocator)
+    cv.realloc(&s.navmap, h, w, allocator)
+    cv.realloc(&s.coverage, h, w, allocator)
     kernel_init(&s.kernel, rate, decay, allocator)
 
     copy(s.navmap.data[:w * h], navmap.data[:w * h])
@@ -47,7 +46,7 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     cv.add(&s.coverage, &s.field, &s.coverage)
     cv.fill(&s.field, 0)
 
-    buffers.resize(&s.inv_sqrt, h, w, allocator)
+    cv.realloc(&s.inv_sqrt, h, w, allocator)
     for i in 0..<w * h {
         s.inv_sqrt.data[i] = 0
         if s.navmap.data[i] == maps.WALKABLE {
@@ -55,11 +54,11 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
         }
     }
 
-    buffers.resize(&s.work_a, h, w, allocator)
-    buffers.resize(&s.work_b, h, w, allocator)
-    buffers.resize(&s.work_c, h, w, allocator)
+    cv.realloc(&s.work_a, h, w, allocator)
+    cv.realloc(&s.work_b, h, w, allocator)
+    cv.realloc(&s.work_c, h, w, allocator)
     for i in 0..<len(s.scratch) {
-        buffers.resize(&s.scratch[i], h, w, allocator)
+        cv.realloc(&s.scratch[i], h, w, allocator)
     }
 
     mg_setup(s, allocator)
@@ -87,7 +86,7 @@ step :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), substeps: int) {
 
 // splat_heat_source_into writes the normalised source into src, which is reused.
 splat_heat_source_into :: proc(src: ^cv.Mat(f32), navmap: cv.Mat(f32), pos: [2]int, sigma, strength: f32, allocator := context.allocator) {
-    buffers.resize(src, int(navmap.rows), int(navmap.cols), allocator)
+    cv.realloc(src, int(navmap.rows), int(navmap.cols), allocator)
     cv.fill(src, 0)
     if strength <= 0 do return
 
@@ -105,7 +104,7 @@ splat_heat_source :: proc(navmap: cv.Mat(f32), pos: [2]int, sigma, strength: f32
 
 // splat_goal_disc_into writes the goal footprint into src, which is reused.
 splat_goal_disc_into :: proc(src: ^cv.Mat(f32), walls: cv.Mat(f32), pos: [2]int, radius: f32, allocator := context.allocator) {
-    buffers.resize(src, int(walls.rows), int(walls.cols), allocator)
+    cv.realloc(src, int(walls.rows), int(walls.cols), allocator)
     cv.fill(src, 0)
     if radius <= 0 do return
 

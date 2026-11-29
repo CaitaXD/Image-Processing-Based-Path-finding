@@ -1,7 +1,6 @@
 package simulation
 
 import "core:math"
-import "../odin-opencv/buffers"
 import "../heat"
 import "../maps"
 import "../nav"
@@ -15,14 +14,16 @@ FPS                  :: 24
 SIM_DT               :: f32(1.0 / FPS)
 
 UNIT_MARKER_PX :: 6
-GOAL_MARKER_PX :: 4
+GOAL_MARKER_PX :: 6
 
 SEED                 :: u64(42)
 UNIT_COUNT           :: 100
 HEAT_SUBSTEPS        :: 2
-HEAT_RATE            :: 0.5
-HEAT_DECAY           :: 0.000002
-GOAL_RADIUS          :: 1.0
+HEAT_STEADY_MAX_ITER :: 10
+HEAT_STEADY_TOL      :: f32(1e-1)
+HEAT_RATE            :: 0.8
+HEAT_DECAY           :: f32(1e-4)
+GOAL_COUNT           :: 10
 SPAWN_FRACTION       :: 0.2
 GOAL_SAMPLES         :: 128
 UNIT_SPEED           :: 12.0
@@ -50,11 +51,8 @@ Simulation :: struct {
     units:       cv.Mat(f32),
     units_next:  cv.Mat(f32),
     goal:        cv.Mat(f32),
-    goal_x:      int,
-    goal_y:      int,
-    goal_dx:     int,
-    goal_dy:     int,
     rng_state:   u64,
+    frame:       u64,
     map_img:     rl.Image,
     map_tex:     rl.Texture2D,
     map_gray:    []u8,
@@ -94,16 +92,24 @@ rebuild :: proc(s: ^Simulation) {
     seed := SEED + s.generation
     heat.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
     units_comb_filter(&s.units, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
-    buffers.resize(&s.goal_dist, s.dims[1], s.dims[0])
-    buffers.resize(&s.goal_queue, s.dims[1], s.dims[0])
-    goal_pos := goal_cell(s.navmap, s.units, seed, GOAL_SAMPLES, &s.goal_dist, &s.goal_queue)
-    s.goal_x = goal_pos[0]
-    s.goal_y = goal_pos[1]
-    s.goal_dx = 0
-    s.goal_dy = 0
+    cv.realloc(&s.goal_dist, s.dims[1], s.dims[0])
+    cv.realloc(&s.goal_queue, s.dims[1], s.dims[0])
+    // Spawn several goals spread across the walkable area, each far from the units
+    // and from the previously chosen goals. Positions are used only locally to
+    // build the combined goal image; nothing is stored.
+    goal_units_buf, _ := cv.mat_new(f32, int(s.units.rows), int(s.units.cols), context.temp_allocator)
+    copy(goal_units_buf.data[:int(s.units.rows*s.units.cols)], s.units.data[:int(s.units.rows*s.units.cols)])
+    cv.realloc(&s.goal, s.dims[1], s.dims[0])
+    cv.fill(&s.goal, 0)
+    for g in 0..<GOAL_COUNT {
+        goal_pos := goal_cell(s.navmap, goal_units_buf, seed + u64(g) * 97, GOAL_SAMPLES, &s.goal_dist, &s.goal_queue)
+        if goal_pos[0] >= 0 && goal_pos[1] >= 0 {
+            goal_units_buf.data[goal_pos[0] + goal_pos[1] * int(s.navmap.cols)] = 1
+            s.goal.data[goal_pos[0] + goal_pos[1] * int(s.navmap.cols)] = 1
+        }
+    }
     s.rng_state = seed
-    heat.splat_goal_disc_into(&s.goal, s.navmap, goal_pos, GOAL_RADIUS)
-    buffers.resize(&s.units_next, int(s.units.rows), int(s.units.cols))
+    cv.realloc(&s.units_next, int(s.units.rows), int(s.units.cols))
     heat.solve_steady(&s.heat, &s.goal)
     nav.flow_init(&s.flow, s.navmap)
     pipeline_setup(s)
@@ -125,7 +131,7 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
         resized_u8 = img
     }
 
-    buffers.resize(&s.navmap, H, W)
+    cv.realloc(&s.navmap, H, W)
     if s.map_gray == nil {
         s.map_gray = make_slice([]u8, W * H)
     }
@@ -169,7 +175,7 @@ pick :: proc(state: ^u64, n: int) -> int {
 }
 
 units_comb_filter :: proc(comb: ^cv.Mat(f32), navmap: cv.Mat(f32), seed: u64, count: int, spawn_fraction: f32) {
-    buffers.resize(comb, int(navmap.rows), int(navmap.cols))
+    cv.realloc(comb, int(navmap.rows), int(navmap.cols))
     cv.fill(comb, 0)
 
     band := max(1, int(f32(navmap.cols) * spawn_fraction))
@@ -267,89 +273,7 @@ step :: proc(s: ^Simulation, dt: f32) {
     pipeline_step(s)
 }
 
-// move_goal performs one step of a random walk on the goal. It collects all
-// walkable neighbours, avoids reversing the previous direction when possible,
-// and picks randomly among the remaining options so the goal does not get
-// stuck bouncing off a single wall.
-move_goal :: proc(s: ^Simulation) {
-    w := int(s.navmap.cols)
-    h := int(s.navmap.rows)
-    dirs := [4][2]int{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
 
-    // Collect walkable neighbours, preferring open areas over tight corners.
-    cands_idx: [4]int
-    cands_deg: [4]int
-    ncand := 0
-    for d in 0..<4 {
-        nx := s.goal_x + dirs[d][0]
-        ny := s.goal_y + dirs[d][1]
-        if nx < 0 || ny < 0 || nx >= w || ny >= h {
-            continue
-        }
-        if s.navmap.data[nx + ny * w] != maps.WALKABLE {
-            continue
-        }
-        // Avoid immediate reversal when there are other options
-        if s.goal_dx == -dirs[d][0] && s.goal_dy == -dirs[d][1] && ncand > 0 {
-            continue
-        }
-        // Compute openness of target cell
-        deg := 0
-        for d2 in 0..<4 {
-            tx := nx + dirs[d2][0]
-            ty := ny + dirs[d2][1]
-            if tx >= 0 && ty >= 0 && tx < w && ty < h && s.navmap.data[tx + ty * w] == maps.WALKABLE {
-                deg += 1
-            }
-        }
-        cands_idx[ncand] = d
-        cands_deg[ncand] = deg
-        ncand += 1
-    }
-
-    if ncand == 0 {
-        // Truly stuck: try reversing
-        for d in 0..<4 {
-            nx := s.goal_x + dirs[d][0]
-            ny := s.goal_y + dirs[d][1]
-            if nx >= 0 && ny >= 0 && nx < w && ny < h && s.navmap.data[nx + ny * w] == maps.WALKABLE {
-                s.goal_x = nx
-                s.goal_y = ny
-                s.goal_dx = dirs[d][0]
-                s.goal_dy = dirs[d][1]
-                heat.splat_goal_disc_into(&s.goal, s.navmap, {nx, ny}, GOAL_RADIUS)
-                return
-            }
-        }
-        return
-    }
-
-    // Pick from candidates, preferring the most open ones (highest degree).
-    // Among ties, pick randomly.
-    best_deg := 0
-    for i in 0..<ncand {
-        if cands_deg[i] > best_deg {
-            best_deg = cands_deg[i]
-        }
-    }
-    top: [4]int
-    ntop := 0
-    for i in 0..<ncand {
-        if cands_deg[i] == best_deg {
-            top[ntop] = cands_idx[i]
-            ntop += 1
-        }
-    }
-    // Pick randomly among top candidates
-    pick_idx := top[pick(&s.rng_state, ntop)]
-    nx := s.goal_x + dirs[pick_idx][0]
-    ny := s.goal_y + dirs[pick_idx][1]
-    s.goal_x = nx
-    s.goal_y = ny
-    s.goal_dx = dirs[pick_idx][0]
-    s.goal_dy = dirs[pick_idx][1]
-    heat.splat_goal_disc_into(&s.goal, s.navmap, {nx, ny}, GOAL_RADIUS)
-}
 
 update_heat :: proc(s: ^Simulation) {
     heat.update_texture(s.heat_tex, &s.heat_img, &s.heat)
@@ -369,9 +293,8 @@ draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) 
     unit_size := max(1, UNIT_MARKER_PX / camera.zoom)
     goal_size := max(1, GOAL_MARKER_PX / camera.zoom)
     draw_markers(s.units, unit_size, rl.RED)
-    // Draw the goal as a single marker at its centre, not the whole disc
-    corner := [2]f32{f32(s.goal_x) + 0.5, f32(s.goal_y) + 0.5} - {goal_size / 2, goal_size / 2}
-    rl.DrawRectangleV(corner, {goal_size, goal_size}, rl.BLUE)
+    // Draw every cell of the (combined) goal image as a marker
+    draw_markers(s.goal, goal_size, rl.BLUE)
     rl.EndMode2D()
 }
 
