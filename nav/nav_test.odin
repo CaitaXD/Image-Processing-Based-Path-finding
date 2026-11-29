@@ -32,7 +32,7 @@ gradient_points_uphill :: proc(t: ^testing.T) {
     }
 
     f := make(walls, context.temp_allocator)
-    update(&f, &s)
+    update(&f, s.field)
 
     dir := cv.at(&f.field, 4, 4)^
     assert(dir[0] > 0.5 && dir[1] > 0.5, "gradient must point toward increasing heat")
@@ -55,7 +55,7 @@ walls_do_not_create_normal_gradient :: proc(t: ^testing.T) {
     }
 
     f := make(walls, context.temp_allocator)
-    update(&f, &s)
+    update(&f, s.field)
 
     dir := cv.at(&f.field, 4, 4)^
     assert(dir[0] == 0, "gradient must not point into a wall")
@@ -83,7 +83,7 @@ far_side_heat_does_not_leak_through_wall :: proc(t: ^testing.T) {
     }
 
     f := make(walls, context.temp_allocator)
-    update(&f, &s)
+    update(&f, s.field)
 
     dir := cv.at(&f.field, 4, 4)^
     assert(dir[0] < 0, "heat on the far side of a wall must not pull the flow into the wall")
@@ -105,7 +105,7 @@ broad_source_has_gradient_across_map :: proc(t: ^testing.T) {
     heat.seed_source(&s, src)
 
     f := make(walls, context.temp_allocator)
-    update(&f, &s)
+    update(&f, s.field)
 
     corners := [][2]f32{{0.5, 0.5}, {199.5, 0.5}, {0.5, 199.5}, {199.5, 199.5}}
     for pos in corners {

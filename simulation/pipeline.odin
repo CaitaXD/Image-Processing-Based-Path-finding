@@ -84,7 +84,7 @@ pipeline_heat :: proc(s: ^Simulation) {
 }
 
 pipeline_flow :: proc(s: ^Simulation) {
-	nav.update(&s.flow, &s.heat)
+	nav.update(&s.flow, s.heat.field)
 }
 
 resample_units :: proc(

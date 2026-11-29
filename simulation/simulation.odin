@@ -116,7 +116,7 @@ rebuild :: proc(s: ^Simulation) {
     if s.movement != .GREEDY {
         heat.solve_steady(&s.heat, &s.goal)
         nav.flow_init(&s.flow, s.navmap)
-        nav.update(&s.flow, &s.heat)
+        nav.update(&s.flow, s.heat.field)
     }
     pipeline_setup(s)
 

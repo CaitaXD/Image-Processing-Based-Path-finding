@@ -1,5 +1,6 @@
 package simulation
 
+import "../heat"
 import "../maps"
 import cv "../odin-opencv"
 

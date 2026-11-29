@@ -44,7 +44,6 @@ pipeline_headless_fill :: proc(s: ^Simulation, seed: u64, unit_count := UNIT_COU
 
 	nav.flow_init(&s.flow, s.navmap)
 	pipeline_setup(s)
-	nav.update(&s.flow, &s.heat)
 }
 
 @(private)
