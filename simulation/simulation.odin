@@ -53,6 +53,9 @@ Simulation :: struct {
     goal_x:      int,
     goal_y:      int,
     rng_state:   u64,
+    goal_trail:  [64][2]int,
+    trail_len:   int,
+    trail_head:  int,
     map_img:     rl.Image,
     map_tex:     rl.Texture2D,
     map_gray:    []u8,
@@ -98,6 +101,8 @@ rebuild :: proc(s: ^Simulation) {
     s.goal_x = goal_pos[0]
     s.goal_y = goal_pos[1]
     s.rng_state = seed
+    s.trail_len = 0
+    s.trail_head = 0
     heat.splat_goal_disc_into(&s.goal, s.navmap, goal_pos, GOAL_RADIUS)
     buffers.resize(&s.units_next, int(s.units.rows), int(s.units.cols))
     heat.solve_steady(&s.heat, &s.goal)
@@ -277,6 +282,12 @@ move_goal :: proc(s: ^Simulation) {
         s.goal_y = ny
         heat.splat_goal_disc_into(&s.goal, s.navmap, {nx, ny}, GOAL_RADIUS)
     }
+    // Record trail
+    s.goal_trail[s.trail_head] = {s.goal_x, s.goal_y}
+    s.trail_head = (s.trail_head + 1) % 64
+    if s.trail_len < 64 {
+        s.trail_len += 1
+    }
 }
 
 update_heat :: proc(s: ^Simulation) {
@@ -297,7 +308,16 @@ draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) 
     unit_size := max(1, UNIT_MARKER_PX / camera.zoom)
     goal_size := max(1, GOAL_MARKER_PX / camera.zoom)
     draw_markers(s.units, unit_size, rl.RED)
-    // Draw the goal as a single marker at its centre, not the whole disc
+    // Draw the goal trail
+    for i in 0..<s.trail_len {
+        idx := (s.trail_head - 1 - i + 64) % 64
+        pos := s.goal_trail[idx]
+        alpha := u8(255 * (1 - f32(i) / f32(s.trail_len)))
+        size := max(1, goal_size * (1 - f32(i) / f32(s.trail_len + 1)))
+        corner := [2]f32{f32(pos[0]) + 0.5, f32(pos[1]) + 0.5} - {size / 2, size / 2}
+        rl.DrawRectangleV(corner, {size, size}, rl.Color{100, 100, 255, alpha})
+    }
+    // Draw the goal as a single marker at its centre
     corner := [2]f32{f32(s.goal_x) + 0.5, f32(s.goal_y) + 0.5} - {goal_size / 2, goal_size / 2}
     rl.DrawRectangleV(corner, {goal_size, goal_size}, rl.BLUE)
     rl.EndMode2D()
