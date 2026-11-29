@@ -32,9 +32,9 @@ pipeline_headless_fill :: proc(s: ^Simulation, seed: u64) {
 	goal_pos := goal_cell(s.navmap, s.units, seed, GOAL_SAMPLES, &s.goal_dist, &s.goal_queue)
 	s.goal_x = goal_pos[0]
 	s.goal_y = goal_pos[1]
+	s.goal_dx = 0
+	s.goal_dy = 0
 	s.rng_state = seed
-	s.trail_len = 0
-	s.trail_head = 0
 	heat.splat_goal_disc_into(&s.goal, s.navmap, goal_pos, GOAL_RADIUS)
 	buffers.resize(&s.units_next, int(s.units.rows), int(s.units.cols))
 
