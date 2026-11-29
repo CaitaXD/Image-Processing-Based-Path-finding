@@ -42,6 +42,13 @@ Visualization :: enum {
 
 VISUALIZATIONS  :: [?]Visualization{.NONE, .HEAT, .FLOW}
 
+GifFrame :: struct {
+    navmap:   cv.Mat(f32),
+    heat:     cv.Mat(f32),
+    flow:     cv.Mat([2]f32),
+    map_gray: []u8,
+}
+
 Simulation :: struct {
     generation:  u64,
     dims:        [2]int,
@@ -54,8 +61,7 @@ Simulation :: struct {
     map_img:     rl.Image,
     map_tex:     rl.Texture2D,
     map_gray:    []u8,
-    gif_frames:  []cv.Mat(u8),
-    gif_navmaps: []cv.Mat(f32),
+    gif_frames:  []GifFrame,
     gif_frame:   int,
     gif_active:  bool,
     gif_timer:   int,
@@ -113,31 +119,26 @@ rebuild :: proc(s: ^Simulation) {
 // load_map replaces the navmap with one sampled from a raylib image. The image is
 // converted to grayscale, resized to the grid, and thresholded: bright pixels become
 // walkable, dark pixels become obstacles.
-// apply_highpass converts an image to a high-pass filtered navmap and grayscale display.
+// compute_highpass applies high-pass filter to resized_u8, writing results into navmap and map_gray.
 // Returns the number of walkable cells.
-apply_highpass :: proc(s: ^Simulation, resized_u8: cv.Mat(u8)) -> int {
-    // Convert to f32 for signed high-pass computation
+compute_highpass :: proc(navmap: ^cv.Mat(f32), map_gray: []u8, resized_u8: cv.Mat(u8)) -> int {
     src := resized_u8
     resized := cv.Mat(f32){}
     cv.convert_to(&src, &resized, cv.mat_type_of(f32), 1, 0)
 
-    // Low-pass: Gaussian blur
     blurred := cv.Mat(f32){}
     cv.gaussian_blur(&resized, &blurred, {9, 9}, {3.0, 3.0}, cv.BorderType.REFLECT_101)
 
-    // High-pass: original - blurred
     neg_blurred := cv.Mat(f32){}
     cv.convert_to(&blurred, &neg_blurred, cv.mat_type_of(f32), -1, 0)
     highpass := cv.Mat(f32){}
     cv.add(&resized, &neg_blurred, &highpass)
 
-    // Absolute value: max(highpass, -highpass)
     neg_hp := cv.Mat(f32){}
     cv.convert_to(&highpass, &neg_hp, cv.mat_type_of(f32), -1, 0)
     abs_hp := cv.Mat(f32){}
     cv.max(&highpass, &neg_hp, &abs_hp)
 
-    // Normalize to 0..255
     max_val := f32(0)
     for i in 0..<W * H {
         if abs_hp.data[i] > max_val {
@@ -149,24 +150,30 @@ apply_highpass :: proc(s: ^Simulation, resized_u8: cv.Mat(u8)) -> int {
     }
     cv.convert_to(&abs_hp, &abs_hp, cv.mat_type_of(f32), 255.0 / f64(max_val), 0)
 
-    buffers.resize(&s.navmap, H, W)
-    if s.map_gray == nil {
-        s.map_gray = make_slice([]u8, W * H)
-    }
     walkable := 0
     for y in 0..<H {
         for x in 0..<W {
             val := u8(abs_hp.data[x + y * W])
-            s.map_gray[x + y * W] = val
+            map_gray[x + y * W] = val
             if val > 8 {
-                s.navmap.data[x + y * W] = maps.WALKABLE
+                navmap.data[x + y * W] = maps.WALKABLE
                 walkable += 1
             } else {
-                s.navmap.data[x + y * W] = maps.OBSTACLE
+                navmap.data[x + y * W] = maps.OBSTACLE
             }
         }
     }
     return walkable
+}
+
+// apply_highpass converts an image to a high-pass filtered navmap and grayscale display.
+// Returns the number of walkable cells.
+apply_highpass :: proc(s: ^Simulation, resized_u8: cv.Mat(u8)) -> int {
+    buffers.resize(&s.navmap, H, W)
+    if s.map_gray == nil {
+        s.map_gray = make_slice([]u8, W * H)
+    }
+    return compute_highpass(&s.navmap, s.map_gray, resized_u8)
 }
 
 load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
@@ -183,83 +190,165 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
     rebuild(s)
 }
 
-// load_gif reads all frames from a GIF file and sets up animated map playback.
+// clamp_units_to_walkable moves units on obstacle cells to the nearest walkable cell.
+clamp_units_to_walkable :: proc(s: ^Simulation) {
+    for i in 0..<int(s.units.rows * s.units.cols) {
+        if s.units.data[i] > 0 && s.navmap.data[i] != maps.WALKABLE {
+            best := -1
+            best_dist := f32(1e9)
+            x := i % int(s.units.cols)
+            y := i / int(s.units.cols)
+            for j in 0..<int(s.units.rows * s.units.cols) {
+                if s.navmap.data[j] != maps.WALKABLE || s.units.data[j] > 0 {
+                    continue
+                }
+                jx := j % int(s.units.cols)
+                jy := j / int(s.units.cols)
+                dx := f32(x - jx)
+                dy := f32(y - jy)
+                d := dx * dx + dy * dy
+                if d < best_dist {
+                    best_dist = d
+                    best = j
+                }
+            }
+            if best >= 0 {
+                s.units.data[best] = s.units.data[i]
+                s.units.data[i] = 0
+            } else {
+                s.units.data[i] = 0
+            }
+        }
+    }
+}
+
+// load_gif reads all frames from a GIF file, prebakes the field for each, and sets
+// up animated map playback. No heat/flow recomputation happens during playback.
 load_gif :: proc(s: ^Simulation, path: string) -> bool {
     n := cv.gif_frame_count(fmt.ctprintf("%s", path))
     if n <= 0 {
         return false
     }
-    frames, ok := cv.read_gif_frames(fmt.ctprintf("%s", path))
-    if !ok || len(frames) == 0 {
+    raw_frames, ok := cv.read_gif_frames(fmt.ctprintf("%s", path))
+    if !ok || len(raw_frames) == 0 {
         return false
     }
 
     // Cancel previous GIF
     s.gif_active = false
-    s.gif_frames = frames
-    s.gif_frame = 0
-    s.gif_timer = 0
 
-    // Prebake all frames: high-pass filter + threshold into navmaps
-    navmaps := make_slice([]cv.Mat(f32), len(frames))
-    for i in 0..<len(frames) {
-        buffers.resize(&navmaps[i], H, W)
-        src := frames[i]
+    // Prebake each frame: navmap, heat field, flow field, map_gray
+    prebaked := make_slice([]GifFrame, len(raw_frames))
+    goal_pos: [2]int
+    goal_set := false
+    for fi in 0..<len(raw_frames) {
+        // Compute navmap from frame
+        src := raw_frames[fi]
         resized: cv.Mat(u8)
-        if int(frames[i].rows) != H || int(frames[i].cols) != W {
+        if int(src.rows) != H || int(src.cols) != W {
             cv.resize(&src, &resized, W, H)
         } else {
-            resized = frames[i]
+            resized = src
         }
-        // Apply high-pass filter
-        resized_f32 := cv.Mat(f32){}
-        cv.convert_to(&resized, &resized_f32, cv.mat_type_of(f32), 1, 0)
-        blurred := cv.Mat(f32){}
-        cv.gaussian_blur(&resized_f32, &blurred, {9, 9}, {3.0, 3.0}, cv.BorderType.REFLECT_101)
-        neg_blurred := cv.Mat(f32){}
-        cv.convert_to(&blurred, &neg_blurred, cv.mat_type_of(f32), -1, 0)
-        highpass := cv.Mat(f32){}
-        cv.add(&resized_f32, &neg_blurred, &highpass)
-        neg_hp := cv.Mat(f32){}
-        cv.convert_to(&highpass, &neg_hp, cv.mat_type_of(f32), -1, 0)
-        abs_hp := cv.Mat(f32){}
-        cv.max(&highpass, &neg_hp, &abs_hp)
-        max_val := f32(0)
-        for j in 0..<W * H {
-            if abs_hp.data[j] > max_val {
-                max_val = abs_hp.data[j]
+
+        navmap := cv.Mat(f32){}
+        buffers.resize(&navmap, H, W)
+        map_gray := make_slice([]u8, W * H)
+        walkable := compute_highpass(&navmap, map_gray, resized)
+        if walkable == 0 {
+            continue
+        }
+
+        // Compute goal position on first frame only
+        if !goal_set {
+            seed := SEED + s.generation
+            units := cv.Mat(f32){}
+            units_comb_filter(&units, navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
+            dist := cv.Mat(i32){}
+            queue := cv.Mat(i32){}
+            buffers.resize(&dist, H, W)
+            buffers.resize(&queue, H, W)
+            goal_pos = goal_cell(navmap, units, seed, GOAL_SAMPLES, &dist, &queue)
+            goal_set = true
+        }
+
+        // Clamp goal to walkable if needed
+        gx := goal_pos[0]
+        gy := goal_pos[1]
+        if gx < 0 || gx >= W || gy < 0 || gy >= H || navmap.data[gx + gy * W] != maps.WALKABLE {
+            // Find nearest walkable
+            found := false
+            for i in 0..<W * H {
+                if navmap.data[i] == maps.WALKABLE {
+                    gx = i % W
+                    gy = i / W
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                continue
             }
         }
-        if max_val < 1e-6 {
-            max_val = 1
-        }
-        cv.convert_to(&abs_hp, &abs_hp, cv.mat_type_of(f32), 255.0 / f64(max_val), 0)
-        for y in 0..<H {
-            for x in 0..<W {
-                val := u8(abs_hp.data[x + y * W])
-                navmaps[i].data[x + y * W] = maps.WALKABLE if val > 8 else maps.OBSTACLE
-            }
+
+        // Solve heat
+        solver := heat.HeatSolver{}
+        heat.solver_init(&solver, navmap, HEAT_RATE, HEAT_DECAY)
+        goal_mat := cv.Mat(f32){}
+        heat.splat_goal_disc_into(&goal_mat, navmap, [2]int{gx, gy}, GOAL_RADIUS)
+        heat.solve_steady(&solver, &goal_mat)
+
+        // Compute flow
+        flow := nav.FlowField{}
+        nav.flow_init(&flow, navmap)
+        nav.update(&flow, &solver)
+
+        prebaked[fi] = GifFrame{
+            navmap   = navmap,
+            heat     = solver.field,
+            flow     = flow.field,
+            map_gray = map_gray,
         }
     }
-    s.gif_navmaps = navmaps
+
+    // Filter out skipped frames
+    valid: [dynamic]GifFrame
+    reserve(&valid, len(prebaked))
+    for f in prebaked {
+        if f.navmap.data != nil {
+            append(&valid, f)
+        }
+    }
+    if len(valid) == 0 {
+        return false
+    }
+
+    s.gif_frames = valid[:]
     s.gif_frame = 0
     s.gif_timer = 0
     s.gif_active = true
 
-    // Use first frame as the map
+    // Use first frame as current map
+    first := &s.gif_frames[0]
     buffers.resize(&s.navmap, H, W)
-    if s.map_gray == nil {
-        s.map_gray = make_slice([]u8, W * H)
-    }
-    for i in 0..<W * H {
-        s.navmap.data[i] = s.gif_navmaps[0].data[i]
-        s.map_gray[i] = u8(s.gif_navmaps[0].data[i] == maps.WALKABLE ? 255 : 0)
-    }
-    update_map(s)
+    nn := int(s.navmap.rows) * int(s.navmap.cols)
+    copy(s.navmap.data[:nn], first.navmap.data[:nn])
+    buffers.resize(&s.goal, H, W)
+    cv.fill(&s.goal, 0)
+    copy(s.map_gray, first.map_gray)
+    cv.fill(&s.heat.field, 0)
+    copy(s.heat.field.data[:nn], first.heat.data[:nn])
+    nav.flow_init(&s.flow, s.navmap)
+    copy(s.flow.field.data[:nn], first.flow.data[:nn])
+    map_texture_update(s)
+
+    // Clamp units
+    clamp_units_to_walkable(s)
+
     return true
 }
 
-// advance_gif advances to the next GIF frame if enough time has passed.
+// advance_gif swaps to the next prebaked GIF frame (no recomputation).
 advance_gif :: proc(s: ^Simulation) {
     if !s.gif_active || len(s.gif_frames) <= 1 {
         return
@@ -271,22 +360,12 @@ advance_gif :: proc(s: ^Simulation) {
     s.gif_timer = 0
     s.gif_frame = (s.gif_frame + 1) % len(s.gif_frames)
 
-    // Use prebaked navmap
-    navmap := s.gif_navmaps[s.gif_frame]
-    has_walkable := false
-    for i in 0..<W * H {
-        s.navmap.data[i] = navmap.data[i]
-        s.map_gray[i] = u8(navmap.data[i] == maps.WALKABLE ? 255 : 0)
-        if navmap.data[i] == maps.WALKABLE {
-            has_walkable = true
-        }
-    }
-    if !has_walkable {
-        // Skip this frame, try next
-        s.gif_frame = (s.gif_frame + 1) % len(s.gif_frames)
-        return
-    }
-    update_map(s)
+    frame := &s.gif_frames[s.gif_frame]
+    n := int(s.navmap.rows) * int(s.navmap.cols)
+    copy(s.navmap.data[:n], frame.navmap.data[:n])
+    copy(s.flow.field.data[:n], frame.flow.data[:n])
+    copy(s.map_gray, frame.map_gray)
+    map_texture_update(s)
 }
 
 // update_map updates the heat, flow, and map texture from the current navmap
