@@ -17,12 +17,12 @@ main :: proc() {
     rl.SetTargetFPS(sim.FPS)
 
     movement := sim.Movement.HEAT
-    gpu := false
+    cuda := false
     image_path := ""
     args := os.args[1:]
     for i := 0; i < len(args); i += 1 {
-        if args[i] == "--gpu" {
-            gpu = true
+        if args[i] == "--cuda" {
+            cuda = true
             continue
         }
         if args[i] != "--movement" {
@@ -47,7 +47,7 @@ main :: proc() {
         }
     }
 
-    if gpu {
+    if cuda {
         cv.ocl_setUseOpenCL(true)
     }
 

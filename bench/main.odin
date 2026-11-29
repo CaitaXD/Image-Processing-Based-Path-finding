@@ -9,13 +9,13 @@ import sim "../simulation"
 MOVEMENT :: #config(BENCH_MOVEMENT, "heat")
 
 main :: proc() {
-	gpu := false
+	cuda := false
 	args := os.args[1:]
 	units_str := ""
 	frames_str := ""
 	for i := 0; i < len(args); i += 1 {
-		if args[i] == "--gpu" {
-			gpu = true
+		if args[i] == "--cuda" {
+			cuda = true
 			continue
 		}
 		if units_str == "" {
@@ -25,7 +25,7 @@ main :: proc() {
 		}
 	}
 	if units_str == "" || frames_str == "" {
-		fmt.eprintln("usage: bench [--gpu] <units> <frames>")
+		fmt.eprintln("usage: bench [--cuda] <units> <frames>")
 		os.exit(2)
 	}
 
@@ -36,7 +36,7 @@ main :: proc() {
 		os.exit(2)
 	}
 
-	if gpu {
+	if cuda {
 		cv.ocl_setUseOpenCL(true)
 	}
 
