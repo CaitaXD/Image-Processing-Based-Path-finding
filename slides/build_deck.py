@@ -205,13 +205,13 @@ ensure_renders()
 s = prs.slides.add_slide(BLANK)
 s.background.fill.solid()
 s.background.fill.fore_color.rgb = BG
-text(s, 0.8, 2.3, 11.7, 1.2, ["Path-finding com operações de imagem"], size=44,
+text(s, 0.8, 2.3, 11.7, 1.2, ["Path-finding como processamento de imagem"], size=44,
      color=ACCENT, bold=True)
 text(s, 0.8, 3.5, 11.7, 0.8,
-     ["Experimento 1: 100 unidades, um objetivo, somente OpenCV"], size=24)
+     ["OpenCV + GpuMat + gpumg: CPU e GPU no mesmo pipeline"], size=24)
 text(s, 0.8, 4.4, 11.7, 1.4,
-     ["Grade 400 x 400  |  112.627 células caminháveis  |  47.373 paredes",
-      "Renders: procimg_*.mp4 (14 nov)  |  Imagens das etapas: slides 6, 11 e 14"],
+     ["Grades 400 x 400 e 1000 x 1000  |  até 50.000 unidades",
+      "Heat e geodesic em CPU e CUDA  |  greedy CPU-only  |  imagens e renders reais"],
      size=18, color=MUTED)
 
 # 2. A ideia
@@ -223,23 +223,27 @@ text(s, 0.6, 1.45, 12.1, 5.6, [
     "Uma unidade se move lendo o campo vetorial sob ela: esse movimento é uma "
     "advecção (cv2.remap)",
     "Os buffers são alocados uma vez no reset e reescritos a cada quadro",
-    "Especificação: somente OpenCV",
+    "As mesmas imagens podem viver em cv::Mat (CPU) ou cv::cuda::GpuMat (GPU)",
+    "A versão CUDA mantém heat solver, BFS geodésico, campo vetorial e "
+    "roteamento no dispositivo; o multigrid nativo fica na biblioteca separada gpumg",
+    "Especificação: OpenCV + CUDA; sem um pipeline paralelo de lógica diferente",
 ], size=22, bullets=True)
 
 # 3. Um quadro
-s = new_slide("Um quadro = cinco operações de imagem")
+s = new_slide("Um quadro = operações de imagem em CPU ou GPU")
 flow_boxes(s, [
     ["Board", "imagem de rótulos"],
     ["1  Limiar", "máscaras"],
-    ["2  Calor", "difusão"],
-    ["3  Campo vetorial", "Sobel X / Y"],
-    ["4  Máscara de parede", "zera nas paredes"],
-    ["5  Remap", "move as unidades"],
+    ["2  Calor", "filtro + CG"],
+    ["3  Campo vetorial", "gradiente"],
+    ["4  Roteamento", "claim / scatter"],
+    ["5  Atualização", "imagem das unidades"],
 ], 1.9)
 text(s, 0.6, 3.9, 12.1, 3.0, [
-    "Cada caixa é uma sequência curta de chamadas OpenCV em imagens 400 x 400",
-    "A máscara de parede (4) roda dentro da etapa do campo vetorial, antes do remap",
-    "O remap (5) escreve a imagem das unidades; o próximo quadro lê essa imagem",
+    "Cada caixa é uma operação sobre uma matriz: filtros, limiares, álgebra "
+    "elementar, magnitude, merge e espalhamento por coordenadas",
+    "Na GPU, essas matrizas são GpuMat e as operações de roteamento viram kernels CUDA",
+    "O invariante é o mesmo nos dois backends: uma unidade por célula e massa conservada",
 ], size=20, bullets=True)
 
 # 4. Entrada
@@ -287,14 +291,16 @@ stage_slide("Op 1: como ficam as máscaras", [
 
 # 7. Op 2
 explain("Op 2: difusão de calor", [
-    "field = filter2D(field, kernel): difusão 3 x 3 (taxa 0,5; decaimento 2e-6), no mesmo buffer",
-    "field /= cobertura: divide pela fração caminhável de cada vizinhança, para o "
-    "calor não vazar para paredes ou borda",
-    "field *= navmap: paredes forçadas a zero",
-    "field += fonte do objetivo: o objetivo reinjeta calor a cada substep",
-    "2 substeps por quadro; o campo começa só com a semente analítica, sem pré-aquecimento",
+    "Em vez de aquecer por milhares de passos, a simulação resolve o estado "
+    "estacionário do sistema de difusão",
+    "CG + multigrid: A x = b, onde A combina o kernel 3 x 3 com a máscara de "
+    "cobertura e a raiz quadrada da normalização",
+    "Taxa 0,8; decaimento 2e-4; até 10 iterações por quadro; tolerância 0,1",
+    "CPU: filter2D + CG em cv::Mat. CUDA: filter, multiplicações, reduções e "
+    "o V-cycle do multigrid em GpuMat",
+    "Resultado: o campo CUDA é numericamente igual ao CPU nos casos comparados",
 ], img=real("heat_t0"),
-    caption="campo de calor no quadro 1 (procimg_heat.mp4)",
+    caption="campo de calor; a mesma imagem alimenta CPU e GPU",
     notes="Em cada substep: filter2D espalha o calor para os 8 vizinhos; divide "
           "corrige as paredes; a máscara zera as paredes; o objetivo soma calor "
           "de volta.")
@@ -311,13 +317,14 @@ for k, (name, cap) in enumerate([("heat_t0", "0 s"), ("heat_t6", "6 s"),
 
 # 10. Op 3
 explain("Op 3: campo vetorial (Sobel X e Y)", [
-    "avg = filter2D(field, cross) / wall_coverage: média dos vizinhos, para que "
-    "as células de parede recebem um valor suave",
-    "copy_to_masked: essa média é escrita só nas células de parede",
-    "gx = Sobel X, gy = Sobel Y: 3 x 3, borda replicada",
-    "gx e gy são zerados nas paredes",
+    "O fluxo é uma derivada central do campo de calor: (hi - lo) / 2 nos eixos X e Y",
+    "Deslocamentos + máscaras: vizinhos fora da grade ou dentro de paredes "
+    "devolvem o valor da própria célula, evitando gradientes falsos na borda",
     "mag = magnitude(gx, gy); max(mag, 1e-30); divide: vetores unitários",
     "merge(gx, gy): campo de 2 canais, CV_32FC2",
+    "CPU: cv::shift_copy + copyTo + magnitude + merge",
+    "CUDA: warpAffine, máscaras GPU, magnitude e merge no dispositivo",
+    "O campo CUDA difere do CPU por menos de 1,2e-7 nos testes",
 ], img=real("flow_t0"),
     caption="setas = campo vetorial, a cada 8 células; preto = paredes; azul = objetivo",
     notes="O comprimento unitário importa: a velocidade de uma unidade não depende "
@@ -339,23 +346,21 @@ text(s, 0.6, 1.45, 12.1, 5.6, [
 ], size=20, bullets=True)
 
 # 13. Op 5
-explain("Op 5: o remap move as unidades (cv2.remap)", [
-    "map_x = -1 em todo lugar; a célula de cada unidade recebe as próprias "
-    "coordenadas",
-    "Até 8 rodadas de reivindicação: uma unidade que ainda não se moveu lê o "
-    "vetor sob ela e tenta (dx, dy), depois (dx, 0), depois (0, dy); se falhar, "
-    "o vizinho livre mais alinhado com o vetor",
-    "O destino precisa ser caminhável e não reivindicado; a unidade libera sua "
-    "célula e o destino puxa da célula antiga",
-    "Células que ninguém reivindica puxam de uma célula de parede (zero), então "
-    "ficam vazias",
-    "cv2.remap com INTER_NEAREST: dst(x, y) = src(map_x, map_y); depois copiado "
-    "de volta para units",
-    "O vizinho mais próximo mantém cada unidade em uma célula de massa 1",
-    "A massa é exata: 100 unidades entram, 100 saem",
-], notes="As rodadas de reivindicação evitam que duas unidades caiam na mesma "
-         "célula: a primeira unidade a reivindicar um destino fica com ele naquele "
-         "quadro.")
+explain("Op 5: roteamento move as unidades", [
+    "A entrada e a saída continuam sendo imagens: cada unidade é um valor 1 em "
+    "uma célula caminhável",
+    "CPU: até 8 rodadas de reivindicação sobre mapas de coordenadas e remap nearest",
+    "CUDA: kernel de scatter; cada unidade tenta reivindicar um destino livre com "
+    "atomicCAS e escreve exatamente uma vez",
+    "Se todos os vizinhos estiverem ocupados, a unidade permanece na própria célula",
+    "O destino é caminhável e só pode ser reivindicado por uma unidade",
+    "Invariante comum: no máximo uma unidade por célula e massa conservada",
+    "Teste em 1000 x 1000: 1000 unidades entram, 1000 saem; valor máximo da "
+    "célula permanece 1",
+], notes="No backend CUDA, a reivindicação é atômica no kernel. Cada thread "
+         "corresponde a uma unidade; a escrita final é um scatter uma-para-um. "
+         "Isso elimina a duplicação de massa e mantém a mesma regra de ocupação "
+         "da versão CPU.")
 
 # 14. Op 5 etapas
 stage_slide("Op 5: unidades antes e depois do remap", [
@@ -364,6 +369,90 @@ stage_slide("Op 5: unidades antes e depois do remap", [
     ("14_map_dy", "deslocamento map_y (cinza = sem movimento)"),
     ("15_units_after", "unidades depois do remap"),
 ])
+
+# Tropical experiment
+s = new_slide("Experimento: convolução tropical")
+text(s, 0.6, 1.45, 12.1, 5.6, [
+    "No semianel tropical, (+) vira mínimos e (×) vira somas",
+    "Kernel 3 x 3: [∞, 1, ∞; 1, 0, 1; ∞, 1, ∞]",
+    "Uma iteração calcula D(p) = min(D(p), min_q D(q) + 1) nos quatro vizinhos",
+    "Repetir até convergir produz a mesma distância geodésica do BFS",
+    "É uma operação de imagem morfológica/min-plus, útil como experimento e "
+    "comparação com a difusão de calor",
+    "GPU: um kernel varre a imagem inteira por iteração; é mais lento que o BFS "
+    "por fronteiras em grades grandes, mas serve como baseline de convolução",
+], size=19, bullets=True)
+
+# CUDA architecture
+s = new_slide("Versão CUDA: onde cada etapa roda")
+table(s, [
+    ["Etapa", "CPU", "CUDA"],
+    ["Entrada", "cv::Mat de rótulos e máscaras", "upload uma vez no rebuild"],
+    ["Calor", "filter2D + CG + multigrid", "gpumg + V-cycle nativo CUDA"],
+    ["Campo vetorial", "shift_copy, magnitude, merge", "warpAffine + magnitude + merge GPU"],
+    ["Objetivo", "campo trigonométrico por célula", "kernel CUDA goal_flow"],
+    ["Geodesic", "BFS multi-fonte em CPU", "BFS por níveis no GPU"],
+    ["Tropical", "convolução min-plus", "kernel min-plus CUDA"],
+    ["Unidades", "8 rodadas de claim + remap", "kernel CUDA scatter + atomicCAS"],
+    ["Visualização", "textura raylib", "download só quando HEAT/FLOW aparece"],
+], 0.6, 1.5, [2.5, 4.5, 5.1], size=12, row_h=0.44)
+text(s, 0.6, 6.5, 12.1, 0.7, [
+    "CUDA implementa HEAT e GEODESIC; GREEDY é CPU-only e a combinação é "
+    "rejeitada com erro explícito.",
+    "O benchmark não usa raylib. A visualização baixa o campo para a CPU só "
+    "quando HEAT ou FLOW está visível.",
+], size=15, color=MUTED)
+
+s = new_slide("Multigrid nativo no GPU: biblioteca gpumg")
+text(s, 0.6, 1.45, 12.1, 5.6, [
+    "Biblioteca separada gpumg, sem depender de OpenCV internamente",
+    "A hierarquia 1000 → 500 → … → 4 é construída uma vez e enviada ao GPU",
+    "Aplicação do operador: um kernel lê os 9 coeficientes e os 8 vizinhos",
+    "Suavização e residual: um kernel por sweep, sem warpAffine nem remap",
+    "Restrição e prolongamento: kernels diretos por coordenadas",
+    "Nível grosso: 40 sweeps dentro de um único bloco com memória compartilhada",
+    "CG usa o mesmo operador fundido; axpy, scale_add e dot também são nativos",
+    "Correção: campo GPU difere do CPU por menos de 6e-4 nos testes",
+], size=16, bullets=True)
+
+s = new_slide("Por que este problema é processamento de imagem")
+flow_boxes(s, [
+    ["Imagem", "matriz esparsa"],
+    ["Filtro", "difusão 3 x 3"],
+    ["Limiar", "máscaras"],
+    ["Álgebra", "ponto a ponto"],
+    ["Gradiente", "magnitude"],
+    ["Scatter", "coordenadas"],
+], 1.9)
+text(s, 0.6, 3.9, 12.1, 3.0, [
+    "A posição de uma unidade não é uma lista: é o índice de um pixel com valor 1",
+    "O calor, o gradiente e as máscaras são todos mapas de intensidade; a "
+    "composição desses mapas é o algoritmo de navegação",
+    "Filtros, thresholds, multiplicações, divisões, magnitude, merge e remap são "
+    "operações clássicas de imagem com implementações otimizadas em CPU e CUDA",
+    "O kernel de scatter é a extensão natural do remap para o caso em que cada "
+    "unidade reivindica um destino e a saída precisa conservar massa e ocupação",
+], size=19, bullets=True)
+
+s = new_slide("Resultados: CPU x CUDA (hyperfine)")
+text(s, 0.6, 1.3, 12.1, 0.8, [
+    "2 execuções por caso; tempo médio total. GPU: driver do host + runtime CUDA 13.0.",
+], size=17, color=MUTED)
+table(s, [
+    ["Grade / quadros", "Modo", "CPU", "CUDA", "Comparação"],
+    ["400 x 400 / 20", "heat", "1,00 – 1,22 s", "0,48 s", "GPU 2,1 – 2,5× mais rápida"],
+    ["400 x 400 / 20", "geodesic", "0,51 – 0,57 s", "0,52 – 0,58 s", "aproximadamente empatado"],
+    ["1000 x 1000 / 10", "heat", "5,13 – 5,78 s", "0,81 – 0,83 s", "GPU 6,2 – 7,1× mais rápida"],
+    ["1000 x 1000 / 10", "geodesic", "2,58 – 3,28 s", "0,89 – 0,91 s", "GPU 2,8 – 3,6× mais rápida"],
+], 0.6, 2.1, [2.3, 1.4, 2.2, 2.2, 4.0], size=15, row_h=0.55)
+text(s, 0.6, 5.45, 12.1, 1.8, [
+    "O multigrid nativo removeu o overhead que tornava o heat GPU lento.",
+    "Agora heat é o modo GPU mais rápido nas duas grades; o tempo quase não "
+    "cresce com o número de unidades (até 50.000).",
+    "O BFS geodésico no GPU usa uma fronteira por nível e atomicCAS; o campo "
+    "resultante é idêntico ao BFS CPU nos testes.",
+    "O benchmark não usa raylib; greedy permanece CPU-only.",
+], size=16, bullets=True)
 
 # 15. Tabela de efeitos
 s = new_slide("Como cada operação aparece na simulação")

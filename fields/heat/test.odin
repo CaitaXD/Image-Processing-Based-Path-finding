@@ -3,8 +3,8 @@ package heat
 import "base:runtime"
 import "core:fmt"
 import "core:testing"
-import "../maps"
-import cv "../odin-opencv"
+import "../../maps"
+import cv "../../odin-opencv"
 
 @(private)
 make_walls :: proc(w, h: int) -> cv.Mat(f32) {

@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import sim "../simulation"
+import sim_cuda "../simulation_cuda"
 
 MOVEMENT :: #config(BENCH_MOVEMENT, "heat")
 
@@ -35,17 +36,20 @@ main :: proc() {
 		os.exit(2)
 	}
 
-	if cuda {
-		// GPU acceleration not yet available (OpenCL kernels fail on NVIDIA)
-	}
-
 	movement := sim.Movement.HEAT
 	if MOVEMENT == "geodesic" {
 		movement = .GEODESIC
 	} else if MOVEMENT == "greedy" {
 		movement = .GREEDY
+	} else if MOVEMENT == "tropical" {
+		movement = .TROPICAL
 	}
 
-	mass := sim.run_bench(movement, units, frames)
+	mass: f32
+	if cuda {
+		mass = sim_cuda.run_bench(sim_cuda.Movement(movement), units, frames)
+	} else {
+		mass = sim.run_bench(movement, units, frames)
+	}
 	fmt.println("mass", mass)
 }

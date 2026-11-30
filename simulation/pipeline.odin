@@ -2,7 +2,7 @@ package simulation
 
 import cv "../odin-opencv"
 import "core:math"
-import "../heat"
+import "../fields/heat"
 import "../maps"
 import "../nav"
 
@@ -47,6 +47,7 @@ pipeline_setup :: proc(s: ^Simulation) {
 	cv.realloc(&p.goal_scratch, h, w)
 	cv.realloc(&p.goal_flow, h, w)
 
+
 	if p.occupied == nil {
 		p.occupied = make_slice([]bool, w * h)
 		p.reserved = make_slice([]bool, w * h)
@@ -80,7 +81,7 @@ pipeline_masks :: proc(s: ^Simulation) {
 }
 
 pipeline_heat :: proc(s: ^Simulation) {
-	heat.solve_steady(&s.heat, &s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+	s.last_heat_iterations = heat.solve_steady(&s.heat, &s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
 }
 
 pipeline_flow :: proc(s: ^Simulation) {
@@ -265,6 +266,13 @@ pipeline_geodesic_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
 	move_units(s, target)
 }
 
+pipeline_tropical_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
+	advect_goals(s)
+	tropical_field(s)
+	pipeline_flow(s)
+	move_units(s, target)
+}
+
 pipeline_greedy_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
 	advect_goals(s)
 	greedy_move(s, target)
@@ -283,5 +291,7 @@ pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 		pipeline_geodesic_step(s, target)
 	case .GREEDY:
 		pipeline_greedy_step(s, target)
+	case .TROPICAL:
+		pipeline_tropical_step(s, target)
 	}
 }

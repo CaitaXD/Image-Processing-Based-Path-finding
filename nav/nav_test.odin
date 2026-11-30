@@ -3,7 +3,7 @@ package nav
 import "base:runtime"
 import "core:math"
 import "core:testing"
-import "../heat"
+import "../fields/heat"
 import "../maps"
 import cv "../odin-opencv"
 

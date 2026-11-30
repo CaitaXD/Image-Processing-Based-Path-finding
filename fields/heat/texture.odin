@@ -1,8 +1,8 @@
 package heat
 
 import rl "vendor:raylib"
-import "../maps"
-import cv "../odin-opencv"
+import "../../maps"
+import cv "../../odin-opencv"
 
 update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver) {
     max_u: f32

@@ -165,7 +165,9 @@ record_stop :: proc(rec: ^Recorder) {
     }
 }
 
-record_capture :: proc(rec: ^Recorder, s: ^sim.Simulation, camera: rl.Camera2D) {
+DrawFunc :: proc(s: rawptr, v: sim.Visualization, camera: rl.Camera2D)
+
+record_capture :: proc(rec: ^Recorder, draw: DrawFunc, s: rawptr, camera: rl.Camera2D) {
     if !rec.active {
         return
     }
@@ -173,7 +175,7 @@ record_capture :: proc(rec: ^Recorder, s: ^sim.Simulation, camera: rl.Camera2D) 
     for v in sim.VISUALIZATIONS {
         rl.BeginTextureMode(rec.target)
         rl.ClearBackground({0x18, 0x18, 0x18, 255})
-        sim.draw(s, v, camera)
+        draw(s, v, camera)
         rl.DrawText(rl.TextFormat("%s  %d/%d", visualization_name(v), rec.frames + 1, RECORD_SECONDS * sim.FPS), 10, 10, 20, rl.WHITE)
         rl.EndTextureMode()
 

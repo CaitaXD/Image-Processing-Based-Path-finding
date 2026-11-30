@@ -1,6 +1,6 @@
 package heat
 
-import cv "../odin-opencv"
+import cv "../../odin-opencv"
 
 MG_Level :: struct {
     w, h:        int,

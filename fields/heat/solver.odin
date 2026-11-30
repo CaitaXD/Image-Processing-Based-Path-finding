@@ -2,8 +2,8 @@ package heat
 
 import "base:runtime"
 import "core:math"
-import "../maps"
-import cv "../odin-opencv"
+import "../../maps"
+import cv "../../odin-opencv"
 
 HeatSolver :: struct {
     navmap:   cv.Mat(f32),

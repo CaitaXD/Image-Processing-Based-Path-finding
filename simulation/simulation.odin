@@ -1,14 +1,14 @@
 package simulation
 
 import "core:math"
-import "../heat"
+import "../fields/heat"
 import "../maps"
 import "../nav"
 import cv "../odin-opencv"
 import rl "vendor:raylib"
 
-W :: 400
-H :: 400
+W :: #config(SIM_W, 400)
+H :: #config(SIM_H, 400)
 
 FPS                  :: 24
 SIM_DT               :: f32(1.0 / FPS)
@@ -47,6 +47,7 @@ Simulation :: struct {
     dims:        [2]int,
     heat:        heat.HeatSolver,
     movement:    Movement,
+    last_heat_iterations: int,
     flow:        nav.FlowField,
     navmap:      cv.Mat(f32),
     units:       cv.Mat(f32),
@@ -281,11 +282,16 @@ update_heat :: proc(s: ^Simulation) {
 
 draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) {
     rl.BeginMode2D(camera)
-    rl.DrawTextureEx(s.map_tex, {0, 0}, 0, 1, rl.WHITE)
     shown := visualization
     if s.movement == .GREEDY {
         shown = .NONE
     }
+    map_tint := rl.WHITE
+    if shown == .FLOW {
+        // Dim the board so the colored flow vectors remain the focus.
+        map_tint = {150, 150, 150, 255}
+    }
+    rl.DrawTextureEx(s.map_tex, {0, 0}, 0, 1, map_tint)
     switch shown {
     case .HEAT:
         rl.DrawTextureEx(s.heat_tex, {0, 0}, 0, 1, rl.WHITE)

@@ -1,7 +1,7 @@
 package nav
 
 import "base:runtime"
-import "../heat"
+import "../fields/heat"
 import "../maps"
 import cv "../odin-opencv"
 

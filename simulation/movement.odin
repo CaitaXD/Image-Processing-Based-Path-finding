@@ -1,6 +1,8 @@
 package simulation
 
-import "../heat"
+import heat "../fields/heat"
+import geodesic "../fields/geodesic"
+import tropical "../fields/tropical"
 import "../maps"
 import cv "../odin-opencv"
 
@@ -8,56 +10,31 @@ Movement :: enum {
 	HEAT,
 	GEODESIC,
 	GREEDY,
-}
-
-goal_distance :: proc(navmap: cv.Mat(f32), goal: cv.Mat(f32), dist, queue: []i32) {
-	w := int(navmap.cols)
-	h := int(navmap.rows)
-	for i in 0..<w * h {
-		dist[i] = -1
-	}
-	tail := 0
-	for i in 0..<w * h {
-		if goal.data[i] > 0 {
-			dist[i] = 0
-			queue[tail] = i32(i)
-			tail += 1
-		}
-	}
-	head := 0
-	for head < tail {
-		i := int(queue[head])
-		head += 1
-		x := i % w
-		y := i / w
-		d := dist[i] + 1
-		if x > 0 && dist[i - 1] < 0 && navmap.data[i - 1] == maps.WALKABLE {
-			dist[i - 1] = d
-			queue[tail] = i32(i - 1)
-			tail += 1
-		}
-		if x + 1 < w && dist[i + 1] < 0 && navmap.data[i + 1] == maps.WALKABLE {
-			dist[i + 1] = d
-			queue[tail] = i32(i + 1)
-			tail += 1
-		}
-		if y > 0 && dist[i - w] < 0 && navmap.data[i - w] == maps.WALKABLE {
-			dist[i - w] = d
-			queue[tail] = i32(i - w)
-			tail += 1
-		}
-		if y + 1 < h && dist[i + w] < 0 && navmap.data[i + w] == maps.WALKABLE {
-			dist[i + w] = d
-			queue[tail] = i32(i + w)
-			tail += 1
-		}
-	}
+	TROPICAL,
 }
 
 geodesic_field :: proc(s: ^Simulation) {
 	n := int(s.navmap.rows * s.navmap.cols)
 	dist := s.goal_dist.data[:n]
-	goal_distance(s.navmap, s.goal, dist, s.goal_queue.data[:n])
+	geodesic.distance(s.navmap, s.goal, dist, s.goal_queue.data[:n])
+	far := i32(0)
+	for i in 0..<n {
+		if dist[i] > far do far = dist[i]
+	}
+	for i in 0..<n {
+		if dist[i] < 0 {
+			s.heat.field.data[i] = 0
+		} else {
+			s.heat.field.data[i] = f32(far + 1 - dist[i])
+		}
+	}
+}
+
+tropical_field :: proc(s: ^Simulation) {
+	n := int(s.navmap.rows * s.navmap.cols)
+	dist := s.goal_dist.data[:n]
+	next := s.goal_queue.data[:n]
+	tropical.distance(s.navmap, s.goal, dist, next)
 	far := i32(0)
 	for i in 0..<n {
 		if dist[i] > far do far = dist[i]
@@ -77,7 +54,7 @@ greedy_move :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
 	h := int(s.navmap.rows)
 	n := w * h
 	dist := s.goal_dist.data[:n]
-	goal_distance(s.navmap, s.goal, dist, s.goal_queue.data[:n])
+	geodesic.distance(s.navmap, s.goal, dist, s.goal_queue.data[:n])
 
 	occupied := p.occupied
 	reserved := p.reserved
