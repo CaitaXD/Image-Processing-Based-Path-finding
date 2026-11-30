@@ -37,8 +37,8 @@ main :: proc() {
 	}
 
 	movement := sim.Movement.HEAT
-	if MOVEMENT == "geodesic" {
-		movement = .GEODESIC
+	if MOVEMENT == "bfs" {
+		movement = .BFS
 	} else if MOVEMENT == "greedy" {
 		movement = .GREEDY
 	} else if MOVEMENT == "tropical" {

@@ -30,15 +30,15 @@ main :: proc() {
             continue
         }
         if i + 1 >= len(args) {
-            fmt.eprintln("--movement needs one of: heat, geodesic, greedy, tropical")
+            fmt.eprintln("--movement needs one of: heat, bfs, greedy, tropical")
             os.exit(2)
         }
         i += 1
         switch args[i] {
         case "heat":
             movement = sim.Movement.HEAT
-        case "geodesic":
-            movement = sim.Movement.GEODESIC
+        case "bfs":
+            movement = sim.Movement.BFS
         case "greedy":
             movement = sim.Movement.GREEDY
         case "tropical":

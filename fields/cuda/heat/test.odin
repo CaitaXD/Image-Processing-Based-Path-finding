@@ -38,8 +38,11 @@ isolated_cell_decays :: proc(t: ^testing.T) {
     s, err := solver(walls, 0.5, 0.1, context.temp_allocator)
     assert(err == .None)
     // set field via CPU mirror upload
-    cv.at(&s.field_cpu, 1, 1)^ = 1
-    cuda.gpu_mat_upload(s.field, &s.field_cpu)
+    initial: cv.Mat(f32)
+    cv.realloc(&initial, s.h, s.w)
+    cv.fill(&initial, 0)
+    cv.at(&initial, 1, 1)^ = 1
+    cuda.gpu_mat_upload(s.field, &initial)
 
     step(&s, nil, 1)
 

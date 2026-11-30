@@ -259,16 +259,9 @@ pipeline_heat_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
 	move_units(s, target)
 }
 
-pipeline_geodesic_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
+pipeline_bfs_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
 	advect_goals(s)
-	geodesic_field(s)
-	pipeline_flow(s)
-	move_units(s, target)
-}
-
-pipeline_tropical_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
-	advect_goals(s)
-	tropical_field(s)
+	bfs_field(s)
 	pipeline_flow(s)
 	move_units(s, target)
 }
@@ -287,11 +280,11 @@ pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 	switch s.movement {
 	case .HEAT:
 		pipeline_heat_step(s, target)
-	case .GEODESIC:
-		pipeline_geodesic_step(s, target)
+	case .BFS:
+		pipeline_bfs_step(s, target)
 	case .GREEDY:
 		pipeline_greedy_step(s, target)
 	case .TROPICAL:
-		pipeline_tropical_step(s, target)
+		assert(false, "tropical is CUDA-only")
 	}
 }

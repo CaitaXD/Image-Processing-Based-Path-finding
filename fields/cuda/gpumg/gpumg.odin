@@ -20,6 +20,22 @@ foreign lib {
         x: rawptr, xstep: i32, b: rawptr, bstep: i32,
         r: rawptr, rstep: i32, w, h: i32,
     ) ---
+    @(link_name = "gpumg_dot_device")
+    _dot_device :: proc(a: rawptr, astep: i32, b: rawptr, bstep: i32,
+                        result: rawptr, offset: i32, w, h: i32) ---
+    @(link_name = "gpumg_cg_update_vr")
+    _cg_update_vr :: proc(v: rawptr, vstep: i32, r: rawptr, rstep: i32,
+                          p: rawptr, pstep: i32, q: rawptr, qstep: i32,
+                          scalars: rawptr, w, h: i32) ---
+    @(link_name = "gpumg_cg_update_p")
+    _cg_update_p :: proc(p: rawptr, pstep: i32, z: rawptr, zstep: i32,
+                         scalars: rawptr, w, h: i32) ---
+    @(link_name = "gpumg_cg_check")
+    _cg_check :: proc(scalars, control: rawptr, tol: f32) ---
+    @(link_name = "gpumg_read_float")
+    _read_float :: proc(values: rawptr, offset: i32) -> f32 ---
+    @(link_name = "gpumg_read_int")
+    _read_int :: proc(value: rawptr) -> i32 ---
     @(link_name = "gpumg_dot")
     _dot :: proc(a: rawptr, astep: i32, b: rawptr, bstep: i32, result: rawptr, w, h: i32) -> f32 ---
     @(link_name = "gpumg_axpy")
@@ -152,3 +168,35 @@ dot :: proc(a, b, result: cuda.GpuMat, w, h: int) -> f32 {
 
 
 
+
+dot_device :: proc(a, b, result: cuda.GpuMat, offset, w, h: int) {
+    _dot_device(cuda.gpu_mat_data(a), cuda.gpu_mat_step(a) / 4,
+                cuda.gpu_mat_data(b), cuda.gpu_mat_step(b) / 4,
+                cuda.gpu_mat_data(result), i32(offset), i32(w), i32(h))
+}
+
+cg_update_vr :: proc(v, r, p, q, scalars: cuda.GpuMat, w, h: int) {
+    _cg_update_vr(cuda.gpu_mat_data(v), cuda.gpu_mat_step(v) / 4,
+                  cuda.gpu_mat_data(r), cuda.gpu_mat_step(r) / 4,
+                  cuda.gpu_mat_data(p), cuda.gpu_mat_step(p) / 4,
+                  cuda.gpu_mat_data(q), cuda.gpu_mat_step(q) / 4,
+                  cuda.gpu_mat_data(scalars), i32(w), i32(h))
+}
+
+cg_update_p :: proc(p, z, scalars: cuda.GpuMat, w, h: int) {
+    _cg_update_p(cuda.gpu_mat_data(p), cuda.gpu_mat_step(p) / 4,
+                 cuda.gpu_mat_data(z), cuda.gpu_mat_step(z) / 4,
+                 cuda.gpu_mat_data(scalars), i32(w), i32(h))
+}
+
+cg_check :: proc(scalars, control: cuda.GpuMat, tol: f32) {
+    _cg_check(cuda.gpu_mat_data(scalars), cuda.gpu_mat_data(control), tol)
+}
+
+read_float :: proc(values: cuda.GpuMat, offset: int) -> f32 {
+    return _read_float(cuda.gpu_mat_data(values), i32(offset))
+}
+
+read_int :: proc(value: cuda.GpuMat) -> i32 {
+    return _read_int(cuda.gpu_mat_data(value))
+}

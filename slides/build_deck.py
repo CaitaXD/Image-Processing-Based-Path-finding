@@ -211,7 +211,7 @@ text(s, 0.8, 3.5, 11.7, 0.8,
      ["OpenCV + GpuMat + gpumg: CPU e GPU no mesmo pipeline"], size=24)
 text(s, 0.8, 4.4, 11.7, 1.4,
      ["Grades 400 x 400 e 1000 x 1000  |  até 50.000 unidades",
-      "Heat e geodesic em CPU e CUDA  |  greedy CPU-only  |  imagens e renders reais"],
+      "Heat em CPU/CUDA  |  BFS e greedy CPU-only  |  tropical CUDA-only"],
      size=18, color=MUTED)
 
 # 2. A ideia
@@ -391,14 +391,14 @@ table(s, [
     ["Calor", "filter2D + CG + multigrid", "gpumg + V-cycle nativo CUDA"],
     ["Campo vetorial", "shift_copy, magnitude, merge", "warpAffine + magnitude + merge GPU"],
     ["Objetivo", "campo trigonométrico por célula", "kernel CUDA goal_flow"],
-    ["Geodesic", "BFS multi-fonte em CPU", "BFS por níveis no GPU"],
-    ["Tropical", "convolução min-plus", "kernel min-plus CUDA"],
+    ["BFS", "busca multi-fonte em CPU", "não implementado"],
+    ["Tropical", "não implementado", "kernel min-plus CUDA"],
     ["Unidades", "8 rodadas de claim + remap", "kernel CUDA scatter + atomicCAS"],
     ["Visualização", "textura raylib", "download só quando HEAT/FLOW aparece"],
 ], 0.6, 1.5, [2.5, 4.5, 5.1], size=12, row_h=0.44)
 text(s, 0.6, 6.5, 12.1, 0.7, [
-    "CUDA implementa HEAT e GEODESIC; GREEDY é CPU-only e a combinação é "
-    "rejeitada com erro explícito.",
+    "CUDA implementa HEAT e TROPICAL; BFS e GREEDY são CPU-only e a combinação "
+    "é rejeitada com erro explícito.",
     "O benchmark não usa raylib. A visualização baixa o campo para a CPU só "
     "quando HEAT ou FLOW está visível.",
 ], size=15, color=MUTED)
@@ -441,17 +441,16 @@ text(s, 0.6, 1.3, 12.1, 0.8, [
 table(s, [
     ["Grade / quadros", "Modo", "CPU", "CUDA", "Comparação"],
     ["400 x 400 / 20", "heat", "1,00 – 1,22 s", "0,48 s", "GPU 2,1 – 2,5× mais rápida"],
-    ["400 x 400 / 20", "geodesic", "0,51 – 0,57 s", "0,52 – 0,58 s", "aproximadamente empatado"],
+    ["400 x 400 / 20", "BFS", "0,51 – 0,57 s", "—", "CPU-only"],
     ["1000 x 1000 / 10", "heat", "5,13 – 5,78 s", "0,81 – 0,83 s", "GPU 6,2 – 7,1× mais rápida"],
-    ["1000 x 1000 / 10", "geodesic", "2,58 – 3,28 s", "0,89 – 0,91 s", "GPU 2,8 – 3,6× mais rápida"],
+    ["1000 x 1000 / 10", "BFS", "2,58 – 3,28 s", "—", "CPU-only"],
 ], 0.6, 2.1, [2.3, 1.4, 2.2, 2.2, 4.0], size=15, row_h=0.55)
 text(s, 0.6, 5.45, 12.1, 1.8, [
     "O multigrid nativo removeu o overhead que tornava o heat GPU lento.",
     "Agora heat é o modo GPU mais rápido nas duas grades; o tempo quase não "
     "cresce com o número de unidades (até 50.000).",
-    "O BFS geodésico no GPU usa uma fronteira por nível e atomicCAS; o campo "
-    "resultante é idêntico ao BFS CPU nos testes.",
-    "O benchmark não usa raylib; greedy permanece CPU-only.",
+    "BFS permanece CPU-only; tropical convolution permanece CUDA-only.",
+    "O benchmark não usa raylib; greedy também permanece CPU-only.",
 ], size=16, bullets=True)
 
 # 15. Tabela de efeitos

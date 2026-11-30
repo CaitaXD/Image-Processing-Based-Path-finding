@@ -14,10 +14,8 @@ Pipeline :: struct {
 	goal_flow:    cuda.GpuMat,
 	claimed:      cuda.GpuMat,
 	moved:        cuda.GpuMat,
-	dist:         cuda.GpuMat,
-	frontier_a:   cuda.GpuMat,
-	frontier_b:   cuda.GpuMat,
 	bfs_count:    cuda.GpuMat,
+	bfs_done:     cuda.GpuMat,
 	trop_dist:    cuda.GpuMat,
 	trop_next:    cuda.GpuMat,
 }
@@ -37,10 +35,8 @@ pipeline_setup :: proc(s: ^Simulation) {
 	p.goal_flow = cuda.gpu_mat_new(i32(h), i32(w), 13)
 	p.claimed = cuda.gpu_mat_new(i32(h), i32(w), 4)
 	p.moved = cuda.gpu_mat_new(i32(h), i32(w), 0)
-	p.dist = cuda.gpu_mat_new(1, i32(w*h), 4)
-	p.frontier_a = cuda.gpu_mat_new(1, i32(w*h), 4)
-	p.frontier_b = cuda.gpu_mat_new(1, i32(w*h), 4)
 	p.bfs_count = cuda.gpu_mat_new(1, 1, 4)
+	p.bfs_done = cuda.gpu_mat_new(1, 1, 4)
 	p.trop_dist = cuda.gpu_mat_new(1, i32(w*h), 4)
 	p.trop_next = cuda.gpu_mat_new(1, i32(w*h), 4)
 
@@ -83,11 +79,8 @@ pipeline_heat_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
 	move_units(s, target)
 }
 
-pipeline_geodesic_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
-	advect_goals(s)
-	geodesic_field(s)
-	pipeline_flow(s)
-	move_units(s, target)
+pipeline_bfs_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
+	assert(false, "bfs is CPU-only")
 }
 
 pipeline_tropical_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
@@ -110,8 +103,8 @@ pipeline_step :: proc(s: ^Simulation, units: ^cuda.GpuMat = nil) {
 	switch s.movement {
 	case .HEAT:
 		pipeline_heat_step(s, target)
-	case .GEODESIC:
-		pipeline_geodesic_step(s, target)
+	case .BFS:
+		pipeline_bfs_step(s, target)
 	case .GREEDY:
 		pipeline_greedy_step(s, target)
 	case .TROPICAL:

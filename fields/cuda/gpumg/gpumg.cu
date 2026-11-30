@@ -334,3 +334,84 @@ extern "C" float gpumg_dot(
     cudaMemcpy(&host, result, sizeof(float), cudaMemcpyDeviceToHost);
     return host;
 }
+
+extern "C" void gpumg_dot_device(const float* a, int astep,
+                                 const float* b, int bstep,
+                                 float* result, int offset,
+                                 int w, int h) {
+    float* dst = result + offset;
+    cudaMemsetAsync(dst, 0, sizeof(float));
+    dim3 block(16, 16);
+    dim3 grid((w + block.x - 1) / block.x, (h + block.y - 1) / block.y);
+    gpumg_dot_kernel<<<grid, block>>>(a, astep, b, bstep, dst, w, h);
+}
+
+__global__ void gpumg_cg_update_vr_kernel(float* v, int vstep,
+                                          float* r, int rstep,
+                                          const float* p, int pstep,
+                                          const float* q, int qstep,
+                                          float* scalars,
+                                          int w, int h) {
+    int x = blockIdx.x * blockDim.x + threadIdx.x;
+    int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= w || y >= h) return;
+    int i = y * vstep + x;
+    float alpha = scalars[2] / scalars[3];
+    if (x == 0 && y == 0) scalars[5] = alpha;
+    v[i] += alpha * p[y * pstep + x];
+    r[y * rstep + x] -= alpha * q[y * qstep + x];
+}
+
+extern "C" void gpumg_cg_update_vr(float* v, int vstep,
+                                   float* r, int rstep,
+                                   const float* p, int pstep,
+                                   const float* q, int qstep,
+                                   float* scalars, int w, int h) {
+    dim3 block(16, 16);
+    dim3 grid((w + block.x - 1) / block.x, (h + block.y - 1) / block.y);
+    gpumg_cg_update_vr_kernel<<<grid, block>>>(
+        v, vstep, r, rstep, p, pstep, q, qstep, scalars, w, h);
+}
+
+__global__ void gpumg_cg_update_p_kernel(float* p, int pstep,
+                                         const float* z, int zstep,
+                                         float* scalars,
+                                         int w, int h) {
+    int x = blockIdx.x * blockDim.x + threadIdx.x;
+    int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= w || y >= h) return;
+    int i = y * pstep + x;
+    float beta = scalars[4] / scalars[2];
+    if (x == 0 && y == 0) scalars[6] = beta;
+    p[i] = beta * p[i] + z[y * zstep + x];
+}
+
+extern "C" void gpumg_cg_update_p(float* p, int pstep,
+                                  const float* z, int zstep,
+                                  float* scalars, int w, int h) {
+    dim3 block(16, 16);
+    dim3 grid((w + block.x - 1) / block.x, (h + block.y - 1) / block.y);
+    gpumg_cg_update_p_kernel<<<grid, block>>>(p, pstep, z, zstep, scalars, w, h);
+    cudaMemcpyAsync(scalars + 2, scalars + 4, sizeof(float), cudaMemcpyDeviceToDevice);
+}
+
+__global__ void gpumg_cg_check_kernel(const float* scalars, int* control, float tol) {
+    if (threadIdx.x == 0 && blockIdx.x == 0)
+        control[0] = scalars[1] <= tol * tol * scalars[0] ? 1 : 0;
+}
+
+extern "C" void gpumg_cg_check(const float* scalars, int* control, float tol) {
+    gpumg_cg_check_kernel<<<1, 1>>>(scalars, control, tol);
+}
+
+extern "C" float gpumg_read_float(const float* values, int offset) {
+    float host = 0.0f;
+    cudaMemcpy(&host, values + offset, sizeof(float), cudaMemcpyDeviceToHost);
+    return host;
+}
+
+extern "C" int gpumg_read_int(const int* value) {
+    int host = 0;
+    cudaMemcpy(&host, value, sizeof(int), cudaMemcpyDeviceToHost);
+    return host;
+}

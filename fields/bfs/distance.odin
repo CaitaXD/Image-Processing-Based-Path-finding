@@ -1,4 +1,4 @@
-package geodesic
+package bfs
 
 import "../../maps"
 import cv "../../odin-opencv"

@@ -16,15 +16,12 @@ HeatSolver :: struct {
     work_a:       cuda.GpuMat,
     work_b:       cuda.GpuMat,
     work_c:       cuda.GpuMat,
-    dot_scalar:   cuda.GpuMat,
+    scalars:      cuda.GpuMat,
+    control:      cuda.GpuMat,
     scratch:      [6]cuda.GpuMat,
 
-    navmap_cpu:   cv.Mat(f32),
-    field_cpu:    cv.Mat(f32),
-    coverage_cpu: cv.Mat(f32),
     inv_sqrt_cpu: cv.Mat(f32),
     kernel_cpu:   cv.Mat(f32),
-    scratch_cpu:  [6]cv.Mat(f32),
     filter:       cuda.Filter,
 
     mg:           [dynamic]MG_Level,
@@ -45,11 +42,12 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     s.h = h
     s.n = w * h
 
-    cv.realloc(&s.navmap_cpu, h, w, allocator)
-    cv.realloc(&s.field_cpu, h, w, allocator)
-    cv.realloc(&s.coverage_cpu, h, w, allocator)
+    navmap_cpu: cv.Mat(f32)
+    coverage_cpu: cv.Mat(f32)
+    cv.realloc(&navmap_cpu, h, w, allocator)
+    cv.realloc(&coverage_cpu, h, w, allocator)
     cv.realloc(&s.inv_sqrt_cpu, h, w, allocator)
-    copy(s.navmap_cpu.data[:w*h], navmap.data[:w*h])
+    copy(navmap_cpu.data[:w*h], navmap.data[:w*h])
 
     kernel_init(&s.kernel_cpu, rate, decay, allocator)
     if s.filter.ptr != nil {
@@ -64,16 +62,16 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     s.work_a = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.work_b = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.work_c = cuda.gpu_mat_new(i32(h), i32(w), 5)
-    s.dot_scalar = cuda.gpu_mat_new(1, 1, 5)
-    cuda.gpu_mat_setTo(&s.dot_scalar, 0)
+    s.scalars = cuda.gpu_mat_new(1, 7, 5)
+    s.control = cuda.gpu_mat_new(1, 1, 4)
+    cuda.gpu_mat_setTo(&s.scalars, 0)
+    cuda.gpu_mat_setTo(&s.control, 0)
     for i in 0..<6 {
         s.scratch[i] = cuda.gpu_mat_new(i32(h), i32(w), 5)
-        cv.realloc(&s.scratch_cpu[i], h, w, allocator)
-        cv.fill(&s.scratch_cpu[i], 0)
     }
 
     navmap_g := s.navmap
-    cuda.gpu_mat_upload(navmap_g, &s.navmap_cpu)
+    cuda.gpu_mat_upload(navmap_g, &navmap_cpu)
 
     // coverage = filter_2d(navmap, kernel) then convert scale
     cuda.gpu_filter_apply(s.filter, s.navmap, s.coverage)
@@ -84,11 +82,11 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     cuda.gpu_mat_add(&s.coverage, &s.field, &s.coverage)
     cuda.gpu_mat_setTo(&s.field, 0)
 
-    cuda.gpu_mat_download(s.coverage, &s.coverage_cpu)
+    cuda.gpu_mat_download(s.coverage, &coverage_cpu)
     for i in 0..<w*h {
         s.inv_sqrt_cpu.data[i] = 0
-        if s.navmap_cpu.data[i] == maps.WALKABLE {
-            s.inv_sqrt_cpu.data[i] = 1 / math.sqrt(s.coverage_cpu.data[i])
+        if navmap_cpu.data[i] == maps.WALKABLE {
+            s.inv_sqrt_cpu.data[i] = 1 / math.sqrt(coverage_cpu.data[i])
         }
     }
     cuda.gpu_mat_upload(s.inv_sqrt, &s.inv_sqrt_cpu)
@@ -104,13 +102,7 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     s.inv_sqrt_safe = cuda.gpu_mat_new(i32(h), i32(w), 5)
     cuda.gpu_mat_upload(s.inv_sqrt_safe, &inv_safe_cpu)
 
-    // kernel upload
-    s.kernel = cuda.gpu_mat_new(3, 3, 5)
-    cuda.gpu_mat_upload(s.kernel, &s.kernel_cpu)
-
-    // field_cpu zero
-    cv.fill(&s.field_cpu, 0)
-    cuda.gpu_mat_upload(s.field, &s.field_cpu)
+    cuda.gpu_mat_setTo(&s.field, 0)
 
     mg_setup(s, allocator)
 }
@@ -130,15 +122,10 @@ step :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), substeps: int) {
     for _ in 0..<substeps {
         diffuse(s)
         if source != nil {
-            // upload source to work_c (cpu mirror) then add
-            cv.realloc(&s.scratch_cpu[0], s.h, s.w)
-            copy(s.scratch_cpu[0].data[:s.n], source.data[:s.n])
-            cuda.gpu_mat_upload(s.scratch[0], &s.scratch_cpu[0])
+            cuda.gpu_mat_upload(s.scratch[0], source)
             cuda.gpu_mat_add(&s.field, &s.scratch[0], &s.field)
         }
     }
-    // download field to cpu mirror
-    cuda.gpu_mat_download(s.field, &s.field_cpu)
 }
 
 splat_heat_source_into :: proc(src: ^cv.Mat(f32), navmap: cv.Mat(f32), pos: [2]int, sigma, strength: f32, allocator := context.allocator) {
@@ -176,17 +163,19 @@ splat_goal_disc :: proc(walls: cv.Mat(f32), pos: [2]int, radius: f32, allocator 
 seed_source :: proc(s: ^HeatSolver, source: cv.Mat(f32)) {
     assert(source.cols == i32(s.w) && source.rows == i32(s.h))
 
+    field_cpu: cv.Mat(f32)
+    cv.realloc(&field_cpu, s.h, s.w)
     n := s.n
     for i in 0..<n {
         inv := s.inv_sqrt_cpu.data[i]
         if inv == 0 { continue }
         if s.decay > 0 {
-            s.field_cpu.data[i] = source.data[i] / (inv * inv * s.decay)
+            field_cpu.data[i] = source.data[i] / (inv * inv * s.decay)
         } else {
-            s.field_cpu.data[i] = source.data[i] / (inv * inv)
+            field_cpu.data[i] = source.data[i] / (inv * inv)
         }
     }
-    cuda.gpu_mat_upload(s.field, &s.field_cpu)
+    cuda.gpu_mat_upload(s.field, &field_cpu)
 }
 
 @(private)

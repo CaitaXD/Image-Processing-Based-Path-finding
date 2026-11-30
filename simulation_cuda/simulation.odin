@@ -69,7 +69,7 @@ Simulation :: struct {
 }
 
 make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT) -> Simulation {
-    assert(movement != .GREEDY, "CUDA supports HEAT, GEODESIC and TROPICAL movement; greedy is CPU-only")
+    assert(movement == .HEAT || movement == .TROPICAL, "CUDA supports HEAT and TROPICAL; bfs and greedy are CPU-only")
 
     s := Simulation {
         dims        = dims,

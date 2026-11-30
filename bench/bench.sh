@@ -41,9 +41,9 @@ mkdir -p "$(dirname "$CSV")"
 if [ -n "${BENCH_MODES:-}" ]; then
   read -r -a MODES <<< "$BENCH_MODES"
 elif [ "$CUDA" = "1" ]; then
-  MODES=(heat geodesic tropical)
+  MODES=(heat tropical)
 else
-  MODES=(heat geodesic greedy tropical)
+  MODES=(heat bfs greedy)
 fi
 
 FIRST=1
