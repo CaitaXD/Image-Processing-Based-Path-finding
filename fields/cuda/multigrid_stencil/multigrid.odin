@@ -1,4 +1,4 @@
-package heat_cuda
+package multigrid_stencil
 
 import cv "../../../odin-opencv"
 import cuda "../../../odin-opencv/cuda"
@@ -27,7 +27,6 @@ MG_PRE_SWEEPS :: 2
 MG_POST_SWEEPS :: 2
 MG_COARSE_SWEEPS :: 40
 
-@(private)
 mg_level_cpu_ensure :: proc(l: ^MG_Level_CPU, w, h: int, allocator := context.allocator) {
     l.w = w
     l.h = h
@@ -38,7 +37,6 @@ mg_level_cpu_ensure :: proc(l: ^MG_Level_CPU, w, h: int, allocator := context.al
     }
 }
 
-@(private)
 mg_upload_level :: proc(g: ^MG_Level, c: ^MG_Level_CPU) {
     g.w = c.w
     g.h = c.h
@@ -58,79 +56,6 @@ mg_upload_level :: proc(g: ^MG_Level, c: ^MG_Level_CPU) {
     cuda.gpu_mat_setTo(&g.r, 0)
 }
 
-@(private)
-mg_setup :: proc(s: ^HeatSolver, allocator := context.allocator) {
-    context.allocator = allocator
-    if s.mg_graph != nil do gpumg.conditional_destroy(s.mg_graph)
-    if s.mg_stream != nil do gpumg.stream_destroy(s.mg_stream)
-    s.mg_graph = nil
-    s.mg_stream = nil
-    s.mg_exec = nil
-    s.graph_enabled = false
-    count := 0
-    cw := s.w
-    ch := s.h
-    cpu: [dynamic]MG_Level_CPU
-    for {
-        append(&cpu, MG_Level_CPU{})
-        mg_level_cpu_ensure(&cpu[count], cw, ch, allocator)
-        count += 1
-        if cw <= MG_COARSEST && ch <= MG_COARSEST {
-            break
-        }
-        cw = (cw + 1) / 2
-        ch = (ch + 1) / 2
-    }
-
-    mg_fill_fine(s, &cpu[0])
-    for i in 0..<count - 1 {
-        mg_coarsen(&cpu[i], &cpu[i + 1])
-    }
-
-    resize(&s.mg, count)
-    for i in 0..<count {
-        mg_upload_level(&s.mg[i], &cpu[i])
-    }
-}
-
-@(private)
-mg_fill_fine :: proc(s: ^HeatSolver, f: ^MG_Level_CPU) {
-    w := f.w
-    h := f.h
-    for k in 0..<9 {
-        for i in 0..<w * h {
-            f.coef[k].data[i] = 0
-        }
-    }
-    for i in 0..<w * h {
-        f.active.data[i] = 0
-    }
-
-    for y in 0..<h {
-        for x in 0..<w {
-            i := x + y * w
-            inv := s.inv_sqrt_cpu.data[i]
-            if inv == 0 {
-                f.coef[4].data[i] = 1
-                f.inv_diag.data[i] = 1
-                continue
-            }
-            f.active.data[i] = 1
-            f.coef[4].data[i] = 1 - inv * inv * s.kernel_cpu.data[4]
-            f.inv_diag.data[i] = 1 / f.coef[4].data[i]
-            for k in 0..<9 {
-                if k == 4 do continue
-                nx := x + k % 3 - 1
-                ny := y + k / 3 - 1
-                if nx < 0 || ny < 0 || nx >= w || ny >= h do continue
-                j := nx + ny * w
-                f.coef[k].data[i] = -inv * s.kernel_cpu.data[k] * s.inv_sqrt_cpu.data[j]
-            }
-        }
-    }
-}
-
-@(private)
 mg_coarsen :: proc(f, c: ^MG_Level_CPU) {
     for k in 0..<9 {
         for i in 0..<c.w * c.h {
@@ -203,7 +128,7 @@ mg_vcycle :: proc(levels: []MG_Level, l: int, stream: rawptr) {
     mg_smooth(f, MG_POST_SWEEPS, stream)
 }
 
-mg_capture :: proc(s: ^HeatSolver, max_iter: int) {
+mg_capture :: proc(s: ^Solver, max_iter: int) {
     if s.mg_graph != nil do gpumg.conditional_destroy(s.mg_graph)
     if s.mg_stream != nil do gpumg.stream_destroy(s.mg_stream)
     s.mg_exec = nil
@@ -217,7 +142,7 @@ mg_capture :: proc(s: ^HeatSolver, max_iter: int) {
     s.mg_stream = nil
 }
 
-mg_precondition_stream :: proc(s: ^HeatSolver, levels: []MG_Level, r, z: ^cuda.GpuMat, stream: rawptr, clear := true) {
+mg_precondition_stream :: proc(s: ^Solver, levels: []MG_Level, r, z: ^cuda.GpuMat, stream: rawptr, clear := true) {
     f := &levels[0]
     if cuda.gpu_mat_data(r^) != cuda.gpu_mat_data(f.b) {
         gpumg.copy(r^, f.b, f.w, f.h, stream)
@@ -231,7 +156,7 @@ mg_precondition_stream :: proc(s: ^HeatSolver, levels: []MG_Level, r, z: ^cuda.G
     }
 }
 
-mg_precondition :: proc(s: ^HeatSolver, levels: []MG_Level, r, z: ^cuda.GpuMat) {
+mg_precondition :: proc(s: ^Solver, levels: []MG_Level, r, z: ^cuda.GpuMat) {
     if s.mg_exec != nil {
         gpumg.graph_launch(s.mg_exec)
         return
