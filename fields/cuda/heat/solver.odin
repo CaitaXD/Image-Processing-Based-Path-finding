@@ -18,6 +18,7 @@ HeatSolver :: struct {
     work_c:       cuda.GpuMat,
     scalars:      cuda.GpuMat,
     control:      cuda.GpuMat,
+    iteration:    cuda.GpuMat,
     scratch:      [6]cuda.GpuMat,
 
     inv_sqrt_cpu: cv.Mat(f32),
@@ -25,6 +26,11 @@ HeatSolver :: struct {
     filter:       cuda.Filter,
 
     mg:           [dynamic]MG_Level,
+    mg_stream:    rawptr,
+    mg_graph:     rawptr,
+    mg_exec:      rawptr,
+    graph_enabled: bool,
+    graph_tol: f32,
     keep:         f32,
     rate:         f32,
     decay:        f32,
@@ -64,6 +70,7 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     s.work_c = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.scalars = cuda.gpu_mat_new(1, 7, 5)
     s.control = cuda.gpu_mat_new(1, 1, 4)
+    s.iteration = cuda.gpu_mat_new(1, 1, 4)
     cuda.gpu_mat_setTo(&s.scalars, 0)
     cuda.gpu_mat_setTo(&s.control, 0)
     for i in 0..<6 {
@@ -91,7 +98,7 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     }
     cuda.gpu_mat_upload(s.inv_sqrt, &s.inv_sqrt_cpu)
 
-    // Walls have inv_sqrt == 0. Use 1 there so the initial division in the CG
+    // Walls have inv_sqrt == 0. Use 1 there so the initial division in the conjugate-gradient
     // solve has no zero denominator; the source and field are zero on walls.
     inv_safe_cpu: cv.Mat(f32)
     cv.realloc(&inv_safe_cpu, h, w, allocator)
@@ -105,6 +112,21 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     cuda.gpu_mat_setTo(&s.field, 0)
 
     mg_setup(s, allocator)
+
+    // Every preconditioner call uses scratch[2] as its fine-level right-hand side
+    // and scratch[3] as its output. Alias those persistent buffers to avoid two
+    // full-grid copies per V-cycle.
+    cuda.gpu_mat_destroy(s.mg[0].b)
+    s.mg[0].b = s.scratch[2]
+    cuda.gpu_mat_destroy(s.scratch[3])
+    s.scratch[3] = s.mg[0].x
+}
+
+enable_graph :: proc(s: ^HeatSolver, tol: f32, max_iter: int) {
+    if s.graph_enabled do return
+    s.graph_tol = tol
+    mg_capture(s, max_iter)
+    s.graph_enabled = true
 }
 
 solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) -> (s: HeatSolver, err: runtime.Allocator_Error) #optional_allocator_error {

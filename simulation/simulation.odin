@@ -24,7 +24,7 @@ HEAT_STEADY_TOL      :: f32(1e-1)
 HEAT_RATE            :: 0.8
 HEAT_DECAY           :: f32(1e-4)
 GOAL_COUNT           :: 10
-SPAWN_FRACTION       :: 0.5
+SPAWN_FRACTION       :: 1.0
 GOAL_SAMPLES         :: 128
 UNIT_SPEED           :: 12.0
 MAX_MOVE_STEP        :: 0.25
@@ -248,7 +248,7 @@ goal_cell :: proc(navmap: cv.Mat(f32), units: cv.Mat(f32), seed: u64, samples: i
         }
     }
 
-    state := seed
+    state := seed ~ 0xD1B54A32D192ED03
     best_x := 0
     best_y := 0
     best_d: int = 0

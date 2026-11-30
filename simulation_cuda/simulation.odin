@@ -26,7 +26,7 @@ HEAT_STEADY_TOL      :: f32(1e-1)
 HEAT_RATE            :: 0.8
 HEAT_DECAY           :: f32(1e-4)
 GOAL_COUNT           :: 10
-SPAWN_FRACTION       :: 0.5
+SPAWN_FRACTION       :: 1.0
 GOAL_SAMPLES         :: 128
 UNIT_SPEED           :: 12.0
 MAX_MOVE_STEP        :: 0.25
@@ -96,6 +96,7 @@ reset :: proc(s: ^Simulation) {
 
 rebuild :: proc(s: ^Simulation) {
     seed := SEED + s.generation
+    pipeline_graph_destroy(s)
     if s.movement != .GREEDY {
         heat_cuda.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
     }
@@ -125,6 +126,7 @@ rebuild :: proc(s: ^Simulation) {
     s.rng_state = seed
     if s.movement != .GREEDY {
         heat_cuda.solve_steady_gpu(&s.heat, s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+        heat_cuda.enable_graph(&s.heat, HEAT_STEADY_TOL, HEAT_STEADY_MAX_ITER)
         nav_cuda.flow_init(&s.flow, s.navmap)
         nav_cuda.update(&s.flow, s.heat.field)
     }
@@ -257,7 +259,7 @@ goal_cell :: proc(navmap: cv.Mat(f32), units: cv.Mat(f32), seed: u64, samples: i
         }
     }
 
-    state := seed
+    state := seed ~ 0xD1B54A32D192ED03
     best_x := 0
     best_y := 0
     best_d: int = 0
@@ -335,6 +337,7 @@ draw_markers :: proc(img: cv.Mat(f32), size: f32, color: rl.Color) {
 }
 
 map_texture_update :: proc(s: ^Simulation) {
+    if s.map_img.data == nil do return
     pixels := cast([^]rl.Color)s.map_img.data
     if s.map_gray != nil {
         

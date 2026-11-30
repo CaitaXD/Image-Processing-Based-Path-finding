@@ -3,14 +3,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# QUICK=1 -> 5 frames, 1 run, two configs:
+# QUICK=1 -> 20 measured frames after 5 warm-up frames, 3 runs, two configs:
 #   100x100   / 5,000 units
 #   1000x1000 / 500,000 units
 # GRID and UNIT_COUNTS may be set to override quick mode.
 QUICK=${QUICK:-0}
 if [ "$QUICK" = "1" ]; then
-  FRAMES=${FRAMES:-5}
-  RUNS=${RUNS:-1}
+  FRAMES=${FRAMES:-20}
+  WARMUP=${WARMUP:-5}
+  RUNS=${RUNS:-3}
   if [ -n "${GRID:-}" ] || [ -n "${UNIT_COUNTS:-}" ]; then
     CONFIGS=("${GRID:-1000}:${UNIT_COUNTS:-500000}")
   else
@@ -18,6 +19,7 @@ if [ "$QUICK" = "1" ]; then
   fi
 else
   FRAMES=${FRAMES:-200}
+  WARMUP=${WARMUP:-10}
   RUNS=${RUNS:-5}
   UNIT_COUNTS=${UNIT_COUNTS:-"1 100 1000 50000"}
   CONFIGS=("${GRID:-400}:$UNIT_COUNTS")
@@ -36,7 +38,7 @@ CSV=${CSV:-bench/results.csv}
 
 mkdir -p "$OUT_DIR"
 mkdir -p "$(dirname "$CSV")"
-: > "$CSV"
+printf 'command,setup_s,frame_ms,mass\n' > "$CSV"
 
 if [ -n "${BENCH_MODES:-}" ]; then
   read -r -a MODES <<< "$BENCH_MODES"
@@ -46,7 +48,6 @@ else
   MODES=(heat bfs greedy)
 fi
 
-FIRST=1
 for config in "${CONFIGS[@]}"; do
   GRID=${config%%:*}
   UNIT_COUNTS=${config#*:}
@@ -59,19 +60,23 @@ for config in "${CONFIGS[@]}"; do
   done
 
   for n in $UNIT_COUNTS; do
-    TMP="$GRID_OUT/bench_$n.csv"
-    HF_ARGS=(--warmup 1 --runs "$RUNS" -N)
     for m in "${MODES[@]}"; do
-      HF_ARGS+=(-n "$m$CUDA_LABEL ${GRID}x${GRID} $n" "$GRID_OUT/bench_$m $CUDA_ARG $n $FRAMES")
+      sum_setup=0
+      sum_frame=0
+      mass=0
+      for ((run = 1; run <= RUNS; run++)); do
+        output=$("$GRID_OUT/bench_$m" $CUDA_ARG "$n" "$FRAMES" "$WARMUP")
+        setup=$(awk '{for (i=1; i<=NF; i++) if ($i == "setup_s") print $(i+1)}' <<< "$output")
+        frame=$(awk '{for (i=1; i<=NF; i++) if ($i == "frame_ms") print $(i+1)}' <<< "$output")
+        mass=$(awk '{for (i=1; i<=NF; i++) if ($i == "mass") print $(i+1)}' <<< "$output")
+        sum_setup=$(awk -v a="$sum_setup" -v b="$setup" 'BEGIN {printf "%.12f", a+b}')
+        sum_frame=$(awk -v a="$sum_frame" -v b="$frame" 'BEGIN {printf "%.12f", a+b}')
+      done
+      avg_setup=$(awk -v s="$sum_setup" -v n="$RUNS" 'BEGIN {printf "%.9f", s/n}')
+      avg_frame=$(awk -v s="$sum_frame" -v n="$RUNS" 'BEGIN {printf "%.9f", s/n}')
+      label="$m$CUDA_LABEL ${GRID}x${GRID} $n"
+      printf '%s,%s,%s,%s\n' "$label" "$avg_setup" "$avg_frame" "$mass" | tee -a "$CSV"
     done
-    HF_ARGS+=(--export-csv "$TMP")
-    hyperfine "${HF_ARGS[@]}" >/dev/null
-    if [ "$FIRST" = "1" ]; then
-      cp "$TMP" "$CSV"
-      FIRST=0
-    else
-      tail -n +2 "$TMP" >> "$CSV"
-    fi
   done
 done
 

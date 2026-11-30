@@ -7,7 +7,22 @@ import heat_cuda "../fields/cuda/heat"
 import "../maps"
 import "../nav"
 import nav_cuda "../fields/cuda/nav"
+import gpumg "../fields/cuda/gpumg"
 
+
+PROFILE_FRAME :: #config(BENCH_PROFILE, 0) != 0
+
+Frame_Profile :: struct {
+	goal_ms:   f64,
+	setup_ms:  f64,
+	cg_ms:     f64,
+	final_ms:  f64,
+	nav_ms:    f64,
+	route_ms:  f64,
+	total_ms:  f64,
+	cg_iterations: i32,
+	cg_converged:  i32,
+}
 
 Pipeline :: struct {
 	goal_scratch: cuda.GpuMat,
@@ -18,6 +33,13 @@ Pipeline :: struct {
 	bfs_done:     cuda.GpuMat,
 	trop_dist:    cuda.GpuMat,
 	trop_next:    cuda.GpuMat,
+	goal_time:    cuda.GpuMat,
+	pre_graph:    rawptr,
+	setup_graph:  rawptr,
+	final_graph:  rawptr,
+	nav_graph:    rawptr,
+	route_graph:  rawptr,
+	profile_clock: cuda.GpuMat,
 }
 
 pipeline_setup :: proc(s: ^Simulation) {
@@ -32,14 +54,20 @@ pipeline_setup :: proc(s: ^Simulation) {
 		m^ = cuda.gpu_mat_new(i32(h), i32(w), 5)
 	}
 	make_gpu(&p.goal_scratch, h, w)
-	p.goal_flow = cuda.gpu_mat_new(i32(h), i32(w), 13)
+	p.goal_flow = cuda.gpu_mat_new(i32(h), i32(w), 37)
 	p.claimed = cuda.gpu_mat_new(i32(h), i32(w), 4)
 	p.moved = cuda.gpu_mat_new(i32(h), i32(w), 0)
 	p.bfs_count = cuda.gpu_mat_new(1, 1, 4)
 	p.bfs_done = cuda.gpu_mat_new(1, 1, 4)
 	p.trop_dist = cuda.gpu_mat_new(1, i32(w*h), 4)
 	p.trop_next = cuda.gpu_mat_new(1, i32(w*h), 4)
-
+	p.goal_time = cuda.gpu_mat_new(1, 1, 5)
+	cuda.gpu_mat_setTo(&p.goal_time, 0)
+	if PROFILE_FRAME {
+		p.profile_clock = cuda.gpu_mat_new(1, 7, 10)
+		cuda.gpu_mat_setTo(&p.profile_clock, 0)
+	}
+	frame_graph_capture(s)
 }
 
 pipeline_heat :: proc(s: ^Simulation) {
@@ -62,8 +90,8 @@ advect_goals :: proc(s: ^Simulation) {
 	p := s.pipe
 	w := s.dims[0]
 	h := s.dims[1]
-	t := f32(s.frame) * 0.03
-	cuda.goal_flow(s.heat.navmap, p.goal_flow, w, h, f64(t))
+	cuda.advance_time(p.goal_time)
+	cuda.goal_flow(s.heat.navmap, p.goal_flow, p.goal_time, w, h)
 	resample_units(&s.goal, &p.goal_scratch, s.heat.navmap, p.goal_flow, p)
 }
 
@@ -73,6 +101,15 @@ move_units :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
 }
 
 pipeline_heat_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
+	p := s.pipe
+	if s.heat.mg_graph != nil {
+		s.frame += 1
+		gpumg.conditional_launch(s.heat.mg_graph)
+		if target != &s.units {
+			gpumg.copy(s.units, target^, s.dims[0], s.dims[1])
+		}
+		return
+	}
 	advect_goals(s)
 	pipeline_heat(s)
 	pipeline_flow(s)
@@ -145,6 +182,138 @@ pipeline_headless_fill :: proc(s: ^Simulation, seed: u64, unit_count := UNIT_COU
 	s.rng_state = seed
 
 	heat_cuda.solve_steady_gpu(&s.heat, s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+	heat_cuda.enable_graph(&s.heat, HEAT_STEADY_TOL, HEAT_STEADY_MAX_ITER)
 	nav_cuda.flow_init(&s.flow, s.navmap)
 	pipeline_setup(s)
+}
+
+profile_record :: proc(s: ^Simulation, index: int, stream: rawptr) {
+	if PROFILE_FRAME {
+		cuda.clock_stamp(s.pipe.profile_clock, index, stream)
+	}
+}
+
+capture_pre_graph :: proc(s: ^Simulation, p: ^Pipeline) -> rawptr {
+	stream := gpumg.stream_create()
+	gpumg.capture_begin(stream)
+	profile_record(s, 0, stream)
+	cuda.advance_time(p.goal_time, stream)
+	cuda.goal_flow(s.heat.navmap, p.goal_flow, p.goal_time, s.dims[0], s.dims[1], stream)
+	cuda.scatter_units(s.goal, s.heat.navmap, p.goal_flow, p.goal_scratch,
+	                   p.claimed, p.moved, s.dims[0], s.dims[1], stream)
+	gpumg.copy(p.goal_scratch, s.goal, s.dims[0], s.dims[1], stream)
+	profile_record(s, 1, stream)
+	graph := gpumg.capture_end(stream)
+	gpumg.stream_destroy(stream)
+	return graph
+}
+
+capture_setup_graph :: proc(s: ^Simulation) -> rawptr {
+	stream := gpumg.stream_create()
+	gpumg.capture_begin(stream)
+	heat_cuda.capture_setup(&s.heat, s.goal, stream)
+	profile_record(s, 2, stream)
+	graph := gpumg.capture_end(stream)
+	gpumg.stream_destroy(stream)
+	return graph
+}
+
+capture_final_graph :: proc(s: ^Simulation) -> rawptr {
+	stream := gpumg.stream_create()
+	gpumg.capture_begin(stream)
+	profile_record(s, 3, stream)
+	heat_cuda.capture_finalize(&s.heat, stream)
+	profile_record(s, 4, stream)
+	graph := gpumg.capture_end(stream)
+	gpumg.stream_destroy(stream)
+	return graph
+}
+
+capture_nav_graph :: proc(s: ^Simulation) -> rawptr {
+	stream := gpumg.stream_create()
+	gpumg.capture_begin(stream)
+	nav_cuda.update(&s.flow, s.heat.field, stream)
+	profile_record(s, 5, stream)
+	graph := gpumg.capture_end(stream)
+	gpumg.stream_destroy(stream)
+	return graph
+}
+
+capture_route_graph :: proc(s: ^Simulation, p: ^Pipeline) -> rawptr {
+	stream := gpumg.stream_create()
+	gpumg.capture_begin(stream)
+	cuda.scatter_units(s.units, s.heat.navmap, s.flow.field, s.units_next,
+	                   p.claimed, p.moved, s.dims[0], s.dims[1], stream)
+	gpumg.copy(s.units_next, s.units, s.dims[0], s.dims[1], stream)
+	profile_record(s, 6, stream)
+	graph := gpumg.capture_end(stream)
+	gpumg.stream_destroy(stream)
+	return graph
+}
+
+pipeline_graph_destroy :: proc(s: ^Simulation) {
+	if s.heat.mg_graph != nil do gpumg.conditional_destroy(s.heat.mg_graph)
+	s.heat.mg_graph = nil
+	s.heat.mg_stream = nil
+	s.heat.mg_exec = nil
+	s.heat.graph_enabled = false
+	if s.pipe == nil do return
+	p := s.pipe
+	if PROFILE_FRAME && p.profile_clock.ptr != nil {
+		cuda.gpu_mat_destroy(p.profile_clock)
+		p.profile_clock = {}
+	}
+	if p.pre_graph != nil do gpumg.graph_destroy(nil, p.pre_graph)
+	if p.setup_graph != nil do gpumg.graph_destroy(nil, p.setup_graph)
+	if p.final_graph != nil do gpumg.graph_destroy(nil, p.final_graph)
+	if p.nav_graph != nil do gpumg.graph_destroy(nil, p.nav_graph)
+	if p.route_graph != nil do gpumg.graph_destroy(nil, p.route_graph)
+	p.pre_graph = nil
+	p.setup_graph = nil
+	p.final_graph = nil
+	p.nav_graph = nil
+	p.route_graph = nil
+}
+
+frame_graph_capture :: proc(s: ^Simulation) {
+	p := s.pipe
+	assert(s.heat.mg_graph != nil, "heat graph must be captured before the frame graph")
+	if p.pre_graph != nil do gpumg.graph_destroy(nil, p.pre_graph)
+	if p.setup_graph != nil do gpumg.graph_destroy(nil, p.setup_graph)
+	if p.final_graph != nil do gpumg.graph_destroy(nil, p.final_graph)
+	if p.nav_graph != nil do gpumg.graph_destroy(nil, p.nav_graph)
+	if p.route_graph != nil do gpumg.graph_destroy(nil, p.route_graph)
+	p.pre_graph = capture_pre_graph(s, p)
+	p.setup_graph = capture_setup_graph(s)
+	p.final_graph = capture_final_graph(s)
+	p.nav_graph = capture_nav_graph(s)
+	p.route_graph = capture_route_graph(s, p)
+	gpumg.conditional_add_before(s.heat.mg_graph, p.setup_graph)
+	gpumg.conditional_add_before(s.heat.mg_graph, p.pre_graph)
+	gpumg.conditional_add_after(s.heat.mg_graph, p.final_graph)
+	gpumg.conditional_add_after(s.heat.mg_graph, p.nav_graph)
+	gpumg.conditional_add_after(s.heat.mg_graph, p.route_graph)
+	gpumg.conditional_reinstantiate(s.heat.mg_graph)
+}
+
+pipeline_profile :: proc(s: ^Simulation) -> Frame_Profile {
+	if !PROFILE_FRAME do return {}
+	stamps: cv.Mat(u64)
+	cv.realloc(&stamps, 1, 7)
+	cuda.gpu_mat_download(s.pipe.profile_clock, &stamps)
+	frequency := cuda.clock_frequency()
+	elapsed := proc(a, b: u64, frequency: f64) -> f64 {
+		return f64(b - a) * 1000 / frequency
+	}
+	return Frame_Profile{
+		goal_ms = elapsed(stamps.data[0], stamps.data[1], frequency),
+		setup_ms = elapsed(stamps.data[1], stamps.data[2], frequency),
+		cg_ms = elapsed(stamps.data[2], stamps.data[3], frequency),
+		final_ms = elapsed(stamps.data[3], stamps.data[4], frequency),
+		nav_ms = elapsed(stamps.data[4], stamps.data[5], frequency),
+		route_ms = elapsed(stamps.data[5], stamps.data[6], frequency),
+		total_ms = elapsed(stamps.data[0], stamps.data[6], frequency),
+		cg_iterations = gpumg.read_int(s.heat.iteration),
+		cg_converged = gpumg.read_int(s.heat.control),
+	}
 }
