@@ -1,22 +1,21 @@
-package multigrid_jacobi_cuda
+package multigrid_stencil_cuda
 
 import cuda "procimg:odin-opencv/cuda"
 import gpumg "procimg:multigrid/cuda"
-import stencil "procimg:multigrid/cuda/stencil"
 import "base:runtime"
 
 // Mutable PCG/V-cycle state, independent of the caller's RHS and solution.
 // Use a separate workspace for each concurrent solve.
 Workspace :: struct {
-    levels: []stencil.MG_Work,
+    levels: []MG_Work,
     direction, scalars, control, iteration: cuda.GpuMat,
     allocator: runtime.Allocator,
 }
 
-workspace_init :: proc(work: ^Workspace, s: ^stencil.Solver, allocator := context.allocator) {
+workspace_init :: proc(work: ^Workspace, s: ^Solver, allocator := context.allocator) {
     assert(work.levels == nil && len(s.levels) > 0)
     work.allocator = allocator
-    work.levels = make([]stencil.MG_Work, len(s.levels), allocator)
+    work.levels = make([]MG_Work, len(s.levels), allocator)
     for l, i in s.levels {
         work.levels[i] = {
             x = cuda.gpu_mat_new(i32(l.h), i32(l.w), 5),
@@ -46,33 +45,33 @@ workspace_destroy :: proc(work: ^Workspace) {
 }
 
 @(private)
-mg_smooth :: proc(f: ^stencil.MG_Level, w: stencil.MG_Work, sweeps: int, stream: rawptr) {
-    gpumg.smooth(f.coef, f.inv_diag, w.x, w.b, w.r, f.w, f.h, stencil.MG_OMEGA, sweeps, stream)
+mg_smooth :: proc(f: ^MG_Level, w: MG_Work, sweeps: int, stream: rawptr) {
+    gpumg.smooth(f.coef, f.inv_diag, w.x, w.b, w.r, f.w, f.h, MG_OMEGA, sweeps, stream)
 }
 
 @(private)
-mg_vcycle :: proc(levels: []stencil.MG_Level, work: []stencil.MG_Work, l: int, stream: rawptr) {
+mg_vcycle :: proc(levels: []MG_Level, work: []MG_Work, l: int, stream: rawptr) {
     f := &levels[l]
     fw := work[l]
     if l == len(levels) - 1 {
-        gpumg.coarse_smooth(f.coef, f.inv_diag, fw.x, fw.b, f.w, f.h, stencil.MG_OMEGA, stencil.MG_COARSE_SWEEPS, stream)
+        gpumg.coarse_smooth(f.coef, f.inv_diag, fw.x, fw.b, f.w, f.h, MG_OMEGA, MG_COARSE_SWEEPS, stream)
         return
     }
 
-    mg_smooth(f, fw, stencil.MG_PRE_SWEEPS, stream)
+    mg_smooth(f, fw, MG_PRE_SWEEPS, stream)
     gpumg.residual(f.coef, fw.x, fw.b, fw.r, f.w, f.h, stream)
     c := &levels[l + 1]
     cw := work[l + 1]
     gpumg.restrict(fw.r, cw.b, cw.x, f.w, f.h, c.w, c.h, stream)
     mg_vcycle(levels, work, l + 1, stream)
     gpumg.prolong(cw.x, f.active, fw.x, f.w, f.h, c.w, c.h, stream)
-    mg_smooth(f, fw, stencil.MG_POST_SWEEPS, stream)
+    mg_smooth(f, fw, MG_POST_SWEEPS, stream)
 }
 
 // Solve A*x=b with a caller-provided initial guess in x. The result is
 // written in place; b is unchanged. Both must be distinct, full-sized f32
 // device matrices. Returns the number of PCG iterations.
-solve :: proc(s: ^stencil.Solver, work: ^Workspace, b, x: cuda.GpuMat, max_iter := 5000, tol := f32(1e-2)) -> int {
+solve :: proc(s: ^Solver, work: ^Workspace, b, x: cuda.GpuMat, max_iter := 5000, tol := f32(1e-2)) -> int {
     if max_iter <= 0 do return 0
     prepare(s, work, b, x, tol)
     if gpumg.read_int(work.control) != 0 do return 0
@@ -87,7 +86,7 @@ solve :: proc(s: ^stencil.Solver, work: ^Workspace, b, x: cuda.GpuMat, max_iter 
 
 // Enqueue the same initialization used by solve. For graph execution, capture
 // this after updating b/x and before the conditional iteration node.
-prepare :: proc(s: ^stencil.Solver, work: ^Workspace, b, x: cuda.GpuMat, tol: f32, stream: rawptr = nil) {
+prepare :: proc(s: ^Solver, work: ^Workspace, b, x: cuda.GpuMat, tol: f32, stream: rawptr = nil) {
     assert(b.ptr != nil && x.ptr != nil)
     assert(int(cuda.gpu_mat_rows(b)) == s.h && int(cuda.gpu_mat_cols(b)) == s.w)
     assert(int(cuda.gpu_mat_rows(x)) == s.h && int(cuda.gpu_mat_cols(x)) == s.w)
@@ -102,7 +101,7 @@ prepare :: proc(s: ^stencil.Solver, work: ^Workspace, b, x: cuda.GpuMat, tol: f3
 }
 
 @(private)
-cg_step :: proc(s: ^stencil.Solver, work: ^Workspace, x: cuda.GpuMat, stream: rawptr) {
+cg_step :: proc(s: ^Solver, work: ^Workspace, x: cuda.GpuMat, stream: rawptr) {
     f := &s.levels[0]
     fw := work.levels[0]
     gpumg.apply_dot(f.coef, work.direction, fw.r, work.scalars, 3, s.w, s.h, stream)
@@ -117,7 +116,7 @@ cg_step :: proc(s: ^stencil.Solver, work: ^Workspace, x: cuda.GpuMat, stream: ra
 // Capture a reusable conditional loop. The caller owns the graph and must
 // attach a prefix that calls prepare with the same x, workspace and tolerance.
 // All device buffers referenced by the graph must stay alive until destruction.
-capture_iterations :: proc(s: ^stencil.Solver, work: ^Workspace, x: cuda.GpuMat, max_iter: int, tol: f32) -> rawptr {
+capture_iterations :: proc(s: ^Solver, work: ^Workspace, x: cuda.GpuMat, max_iter: int, tol: f32) -> rawptr {
     assert(max_iter > 0)
     graph := gpumg.conditional_create(work.control)
     stream := gpumg.conditional_capture_begin(graph)

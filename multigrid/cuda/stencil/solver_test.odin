@@ -1,11 +1,10 @@
-package multigrid_jacobi_cuda
+package multigrid_stencil_cuda
 
 import "core:testing"
 import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
 import gpumg "procimg:multigrid/cuda"
 import stencil "procimg:multigrid/cuda/stencil"
-import jacobi "procimg:multigrid/cuda/jacobi"
 
 @(test)
 caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
@@ -45,11 +44,11 @@ caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
     stencil.init(&s, &fine)
     stencil.mg_level_cpu_destroy(&fine)
     defer stencil.destroy(&s)
-    direct, captured: jacobi.Workspace
-    jacobi.workspace_init(&direct, &s)
-    defer jacobi.workspace_destroy(&direct)
-    jacobi.workspace_init(&captured, &s)
-    defer jacobi.workspace_destroy(&captured)
+    direct, captured: Workspace
+    workspace_init(&direct, &s)
+    defer workspace_destroy(&direct)
+    workspace_init(&captured, &s)
+    defer workspace_destroy(&captured)
     b := cuda.gpu_mat_new(h, w, 5)
     x := cuda.gpu_mat_new(h, w, 5)
     defer cuda.gpu_mat_destroy(b)
@@ -58,18 +57,18 @@ caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
 
     tol :: f32(1e-5)
     gpumg.fill(x, 0, w, h)
-    testing.expect(t, jacobi.solve(&s, &direct, b, x, max_iter = 0, tol = tol) == 0)
+    testing.expect(t, solve(&s, &direct, b, x, max_iter = 0, tol = tol) == 0)
     cuda.gpu_mat_download(x, &got)
     for value in cv.pixels(got) do testing.expect(t, value == 0)
-    testing.expect(t, jacobi.solve(&s, &direct, b, x, 30, tol) > 0)
+    testing.expect(t, solve(&s, &direct, b, x, 30, tol) > 0)
     cuda.gpu_mat_download(x, &got)
     for i in 0..<w*h do testing.expect(t, abs(got.data[i] - want(i%w, i/w)) < 1e-4)
 
-    graph := jacobi.capture_iterations(&s, &captured, x, 30, tol)
+    graph := capture_iterations(&s, &captured, x, 30, tol)
     defer gpumg.conditional_destroy(graph)
     stream := gpumg.stream_create()
     gpumg.capture_begin(stream)
-    jacobi.prepare(&s, &captured, b, x, tol, stream)
+    prepare(&s, &captured, b, x, tol, stream)
     prefix := gpumg.capture_end(stream)
     gpumg.stream_destroy(stream)
     defer gpumg.graph_destroy(nil, prefix)
@@ -78,7 +77,7 @@ caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
 
     gpumg.fill(x, 0, w, h)
     gpumg.conditional_launch(graph)
-    iterations, converged := jacobi.graph_status(&captured)
+    iterations, converged := graph_status(&captured)
     testing.expect(t, converged && iterations > 0 && iterations <= 30)
     cuda.gpu_mat_download(x, &got)
     for i in 0..<w*h do testing.expect(t, abs(got.data[i] - want(i%w, i/w)) < 1e-4)
@@ -87,7 +86,7 @@ caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
     for i in 0..<w*h do got.data[i] = want(i%w, i/w)
     cuda.gpu_mat_upload(x, &got)
     gpumg.conditional_launch(graph)
-    iterations, converged = jacobi.graph_status(&captured)
+    iterations, converged = graph_status(&captured)
     testing.expect(t, converged && iterations == 0)
     cuda.gpu_mat_download(b, &got)
     for i in 0..<w*h do testing.expect(t, got.data[i] == rhs.data[i])
@@ -96,7 +95,7 @@ caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
 
     gpumg.fill(b, 0, w, h)
     gpumg.conditional_launch(graph)
-    iterations, converged = jacobi.graph_status(&captured)
+    iterations, converged = graph_status(&captured)
     testing.expect(t, converged && iterations == 0)
     cuda.gpu_mat_download(x, &got)
     for value in cv.pixels(got) do testing.expect(t, value == 0)
