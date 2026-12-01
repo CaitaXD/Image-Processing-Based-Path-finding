@@ -45,8 +45,8 @@ cellular_automata :: proc(g: ^cv.Mat(f32), dims: [2]int, seed: u64, ws: ^Automat
     dst := &ws.tmp
     for _ in 0..<relaxation_steps {
         cv.filter_2d(src, &ws.neighbours, &ws.ring)
-        cv.threshold(&ws.neighbours, &ws.to_walkable, 4.5, 1, .BINARY)
-        cv.threshold(&ws.neighbours, &ws.to_obstacle, 3.5, 1, .BINARY_INV)
+        cv.threshold(&ws.neighbours, &ws.to_walkable, 5.5, 1, .BINARY)
+        cv.threshold(&ws.neighbours, &ws.to_obstacle, 2.5, 1, .BINARY_INV)
         cv.add(&ws.to_walkable, &ws.to_obstacle, &ws.unchanged)
         cv.convert_to(&ws.unchanged, &ws.unchanged, cv.mat_type_of(f32), -1, 1)
         cv.mul(&ws.unchanged, src, &ws.kept_value)
@@ -57,5 +57,11 @@ cellular_automata :: proc(g: ^cv.Mat(f32), dims: [2]int, seed: u64, ws: ^Automat
     if src != g {
         n := int(g.rows * g.cols)
         copy(g.data[:n], src.data[:n])
+    }
+    // soften edges so the map is not purely binary
+    cv.gaussian_blur(g, g, {3, 3}, {1, 1}, cv.BorderType.CONSTANT)
+    n := int(g.rows * g.cols)
+    for i in 0..<n {
+        if g.data[i] < 0.05 { g.data[i] = 0 }
     }
 }
