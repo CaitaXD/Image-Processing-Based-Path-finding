@@ -39,6 +39,7 @@ workspace_init :: proc(work: ^Jacobi, s: ^stencil.Stencil, allocator := context.
     work.levels = make([]Workspace, len(s.levels), allocator)
     for i in 0..<len(s.levels) {
         work.levels[i] = {
+            inv_diag = cuda.gpu_mat_new(i32(s.mg.levels[i].h), i32(s.mg.levels[i].w), 5),
             x = cuda.gpu_mat_new(i32(s.mg.levels[i].h), i32(s.mg.levels[i].w), 5),
             b = cuda.gpu_mat_new(i32(s.mg.levels[i].h), i32(s.mg.levels[i].w), 5),
             r = cuda.gpu_mat_new(i32(s.mg.levels[i].h), i32(s.mg.levels[i].w), 5),
@@ -53,6 +54,7 @@ workspace_init :: proc(work: ^Jacobi, s: ^stencil.Stencil, allocator := context.
 workspace_destroy :: proc(work: ^Jacobi) {
     if work.levels == nil do return
     for l in work.levels {
+        cuda.gpu_mat_destroy(l.inv_diag)
         cuda.gpu_mat_destroy(l.x)
         cuda.gpu_mat_destroy(l.b)
         cuda.gpu_mat_destroy(l.r)
