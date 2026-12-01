@@ -62,7 +62,6 @@ Simulation :: struct {
     heat_tex:    rl.Texture2D,
     pipe:        ^Pipeline,
     automata:    maps.Automata_Workspace,
-    hills:      maps.Hills_Workspace,
     goal_dist:   cv.Mat(i32),
     goal_queue:  cv.Mat(i32),
 }
@@ -87,7 +86,7 @@ make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT) -> Simul
 reset :: proc(s: ^Simulation) {
     seed := SEED + s.generation
     s.map_gray = nil
-    maps.hills(&s.navmap, s.dims, seed, &s.hills)
+    maps.cellular_automata(&s.navmap, s.dims, seed, &s.automata)
     rebuild(s)
 }
 
@@ -152,8 +151,8 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
     for y in 0..<H {
         for x in 0..<W {
             val := (f32(resized_u8.data[x + y * W]) - f32(min_val)) / range
-            s.map_gray[x + y * W] = 255 if val > 0.5 else 0
-            s.navmap.data[x + y * W] = maps.WALKABLE if val > 0.5 else maps.OBSTACLE
+            s.map_gray[x + y * W] = u8(val * 255)
+            s.navmap.data[x + y * W] = val
         }
     }
 
@@ -198,18 +197,7 @@ units_comb_filter :: proc(comb: ^cv.Mat(f32), navmap: cv.Mat(f32), seed: u64, co
         comb.data[index] = 1
         placed += 1
     }
-    if placed == 0 {
-        // Fallback: search the whole grid.
-        for attempts := 0; placed < count && attempts < count * 500; attempts += 1 {
-            x := pick(&state, int(navmap.cols))
-            y := pick(&state, int(navmap.rows))
-            if navmap.data[x + y * int(navmap.cols)] <= 0 { continue }
-            index := x + y * int(navmap.cols)
-            if comb.data[index] != 0 { continue }
-            comb.data[index] = 1
-            placed += 1
-        }
-    }
+    assert(placed > 0, "spawn_comb: the spawn band must hold at least one walkable cell")
 }
 
 goal_cell :: proc(navmap: cv.Mat(f32), units: cv.Mat(f32), seed: u64, samples: int, dist, queue: ^cv.Mat(i32)) -> [2]int {
@@ -346,7 +334,7 @@ map_texture_update :: proc(s: ^Simulation) {
         
         for y in 0..<s.dims[1] {
             for x in 0..<s.dims[0] {
-                pixels[x + y * s.dims[0]] = u8(s.navmap.data[x + y * s.dims[0]] * 255)
+                pixels[x + y * s.dims[0]] = rl.Color{u8(s.navmap.data[x + y * s.dims[0]] * 255), u8(s.navmap.data[x + y * s.dims[0]] * 255), u8(s.navmap.data[x + y * s.dims[0]] * 255), 255}
             }
         }
     }

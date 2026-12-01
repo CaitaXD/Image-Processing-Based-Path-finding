@@ -64,7 +64,6 @@ Simulation :: struct {
     heat_tex:    rl.Texture2D,
     pipe:        ^Pipeline,
     automata:    maps.Automata_Workspace,
-    hills:      maps.Hills_Workspace,
     goal_dist:   cv.Mat(i32),
     goal_queue:  cv.Mat(i32),
 }
@@ -91,7 +90,7 @@ make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT) -> Simul
 reset :: proc(s: ^Simulation) {
     seed := SEED + s.generation
     s.map_gray = nil
-    maps.hills(&s.navmap, s.dims, seed, &s.hills)
+    maps.cellular_automata(&s.navmap, s.dims, seed, &s.automata)
     rebuild(s)
 }
 
@@ -162,8 +161,8 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
     for y in 0..<H {
         for x in 0..<W {
             val := (f32(resized_u8.data[x + y * W]) - f32(min_val)) / range
-            s.map_gray[x + y * W] = 255 if val > 0.5 else 0
-            s.navmap.data[x + y * W] = maps.WALKABLE if val > 0.5 else maps.OBSTACLE
+            s.map_gray[x + y * W] = u8(val * 255)
+            s.navmap.data[x + y * W] = val
         }
     }
 
@@ -351,7 +350,7 @@ map_texture_update :: proc(s: ^Simulation) {
         
         for y in 0..<s.dims[1] {
             for x in 0..<s.dims[0] {
-                pixels[x + y * s.dims[0]] = s.navmap.data[x + y * s.dims[0]] > 0 ? rl.WHITE : rl.BLACK
+                pixels[x + y * s.dims[0]] = rl.Color{u8(s.navmap.data[x + y * s.dims[0]] * 255), u8(s.navmap.data[x + y * s.dims[0]] * 255), u8(s.navmap.data[x + y * s.dims[0]] * 255), 255}
             }
         }
     }
