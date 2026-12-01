@@ -1,4 +1,4 @@
-package multigrid_stencil
+package stencil
 
 import cv "procimg:odin-opencv"
 import "procimg:multigrid"

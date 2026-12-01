@@ -1,9 +1,9 @@
-package multigrid_stencil_cuda
+package stencil_cuda
 
 import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
 import gpumg "procimg:multigrid/cuda"
-import cpush "procimg:multigrid/stencil"
+import cpush "procimg:stencil"
 import cpmg "procimg:multigrid"
 
 Kernel :: struct {

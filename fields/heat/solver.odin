@@ -4,8 +4,8 @@ import "base:runtime"
 import "core:math"
 import "procimg:maps"
 import "procimg:multigrid"
-import "procimg:multigrid/jacobi"
-import stencil "procimg:multigrid/stencil"
+import "procimg:jacobi"
+import stencil "procimg:stencil"
 import cv "procimg:odin-opencv"
 
 WorkBuffers :: struct {

@@ -5,10 +5,10 @@ import "core:math"
 import "procimg:maps"
 import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
-import mg "procimg:multigrid/cuda/stencil"
-import cpush "procimg:multigrid/stencil"
-import jacobi "procimg:multigrid/cuda/jacobi"
-import stencil "procimg:multigrid/stencil"
+import mg "procimg:stencil/cuda"
+import cpush "procimg:stencil"
+import jacobi "procimg:jacobi/cuda"
+import stencil "procimg:stencil"
 
 HeatSolver :: struct {
     stencil:     mg.Stencil,

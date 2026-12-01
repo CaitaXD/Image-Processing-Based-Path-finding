@@ -1,7 +1,7 @@
 package heat
 
 import "core:math"
-import "procimg:multigrid/jacobi"
+import "procimg:jacobi"
 import cv "procimg:odin-opencv"
 
 solve :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol := f32(1e-2)) -> int {

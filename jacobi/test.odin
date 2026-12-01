@@ -2,7 +2,7 @@ package jacobi
 
 import "core:testing"
 import "procimg:multigrid"
-import stencil "procimg:multigrid/stencil"
+import stencil "procimg:stencil"
 import cv "procimg:odin-opencv"
 
 @(test)

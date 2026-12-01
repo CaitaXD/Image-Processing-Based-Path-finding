@@ -1,10 +1,10 @@
-package multigrid_stencil_cuda
+package stencil_cuda
 
 import cuda "procimg:odin-opencv/cuda"
 import cv "procimg:odin-opencv"
 import "base:runtime"
 import cpmg "procimg:multigrid"
-import cpush "procimg:multigrid/stencil"
+import cpush "procimg:stencil"
 
 // The uploaded operator is read-only during solves and can be shared by workspaces.
 Stencil :: struct {

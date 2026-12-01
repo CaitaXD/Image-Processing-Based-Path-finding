@@ -1,8 +1,8 @@
-package multigrid_jacobi_cuda
+package jacobi_cuda
 
 import cuda "procimg:odin-opencv/cuda"
 import gpumg "procimg:multigrid/cuda"
-import stencil "procimg:multigrid/cuda/stencil"
+import stencil "procimg:stencil/cuda"
 import cpmg "procimg:multigrid"
 import "base:runtime"
 

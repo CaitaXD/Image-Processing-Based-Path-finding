@@ -1,4 +1,4 @@
-package multigrid_stencil
+package stencil
 
 import "core:testing"
 import "procimg:multigrid"

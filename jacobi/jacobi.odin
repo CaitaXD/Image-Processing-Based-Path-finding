@@ -1,6 +1,6 @@
 package jacobi
 
-import stencil "procimg:multigrid/stencil"
+import stencil "procimg:stencil"
 import cv "procimg:odin-opencv"
 import "procimg:multigrid"
 

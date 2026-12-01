@@ -1,12 +1,12 @@
-package multigrid_jacobi_cuda
+package jacobi_cuda
 
 import "core:testing"
 import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
 import gpumg "procimg:multigrid/cuda"
-import stencil "procimg:multigrid/cuda/stencil"
-import cpush "procimg:multigrid/stencil"
-import jacobi "procimg:multigrid/cuda/jacobi"
+import stencil "procimg:stencil/cuda"
+import cpush "procimg:stencil"
+import jacobi "procimg:jacobi/cuda"
 
 @(test)
 caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
