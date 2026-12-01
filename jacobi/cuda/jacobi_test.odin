@@ -52,6 +52,10 @@ caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
     defer jacobi.workspace_destroy(&direct)
     jacobi.workspace_init(&captured, &s)
     defer jacobi.workspace_destroy(&captured)
+    for i in 0..<len(s.levels) {
+        cuda.gpu_mat_upload(direct.levels[i].inv_diag, &s.inv_diag_cpu[i])
+        cuda.gpu_mat_upload(captured.levels[i].inv_diag, &s.inv_diag_cpu[i])
+    }
     b := cuda.gpu_mat_new(h, w, 5)
     x := cuda.gpu_mat_new(h, w, 5)
     defer cuda.gpu_mat_destroy(b)

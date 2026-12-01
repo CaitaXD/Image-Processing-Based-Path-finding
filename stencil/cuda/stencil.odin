@@ -7,9 +7,9 @@ import cpush "procimg:stencil"
 import cpmg "procimg:multigrid"
 
 Kernel :: struct {
-    coef:     [9]cuda.GpuMat,
-    inv_diag: cuda.GpuMat,
-    active:   cuda.GpuMat,
+    coef:   [9]cuda.GpuMat,
+    used:   bit_set[0..<9; u16],
+    active: cuda.GpuMat,
 }
 
 
@@ -26,14 +26,6 @@ upload :: proc(g: ^Kernel, c: ^cpush.Kernel, w, h: int) {
         cuda.gpu_mat_upload(g.coef[k], &c.coef[k])
     }
     cuda.gpu_mat_upload(g.active, &c.active)
-    inv_cpu: cv.Mat(f32)
-    cv.realloc(&inv_cpu, h, w)
-    defer cv.mat_destroy(&inv_cpu)
-    for i in 0..<w*h {
-        v := c.coef[4].data[i]
-        if v == 0 { inv_cpu.data[i] = 1 } else { inv_cpu.data[i] = 1 / v }
-    }
-    cuda.gpu_mat_upload(g.inv_diag, &inv_cpu)
 }
 
 
@@ -43,7 +35,6 @@ ensure :: proc(kernels: ^[dynamic]Kernel, mg: ^cpmg.Multigrid, allocator := cont
     resize(kernels, len(mg.levels))
     for i in 0..<len(mg.levels) {
         w, h := mg.levels[i].w, mg.levels[i].h
-        kernels[i].inv_diag = cuda.gpu_mat_new(i32(h), i32(w), 5)
         kernels[i].active = cuda.gpu_mat_new(i32(h), i32(w), 5)
         for k in 0..<9 {
             kernels[i].coef[k] = cuda.gpu_mat_new(i32(h), i32(w), 5)

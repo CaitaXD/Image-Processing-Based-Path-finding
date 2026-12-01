@@ -10,6 +10,7 @@ import cpush "procimg:stencil"
 Stencil :: struct {
     mg: cpmg.Multigrid,
     levels: [dynamic]Kernel,
+    inv_diag_cpu: [dynamic]cv.Mat(f32),
     allocator: runtime.Allocator,
 }
 
@@ -37,6 +38,18 @@ init :: proc(s: ^Stencil, fine: ^cpush.Kernel, w, h: int, allocator := context.a
         upload(&s.levels[i], &cpu_levels[i], s.mg.levels[i].w, s.mg.levels[i].h)
     }
 
+    // Compute inv_diag on CPU for each level (mirrors CPU jacobi.level_init) for later upload.
+    if s.inv_diag_cpu.allocator.procedure == nil do s.inv_diag_cpu.allocator = allocator
+    resize(&s.inv_diag_cpu, count)
+    for i in 0..<count {
+        w, h := s.mg.levels[i].w, s.mg.levels[i].h
+        cv.realloc(&s.inv_diag_cpu[i], h, w, allocator)
+        for j in 0..<w*h {
+            v := cpu_levels[i].coef[4].data[j]
+            if v == 0 { s.inv_diag_cpu[i].data[j] = 1 } else { s.inv_diag_cpu[i].data[j] = 1 / v }
+        }
+    }
+
     // cleanup cpu levels
     for &k in cpu_levels {
         for kk in 0..<9 { if k.coef[kk].data != nil do cv.mat_destroy(&k.coef[kk]) }
@@ -50,10 +63,12 @@ init :: proc(s: ^Stencil, fine: ^cpush.Kernel, w, h: int, allocator := context.a
 destroy :: proc(s: ^Stencil) {
     for &l in s.levels {
         for m in l.coef do cuda.gpu_mat_destroy(m)
-        cuda.gpu_mat_destroy(l.inv_diag)
         cuda.gpu_mat_destroy(l.active)
     }
     if s.levels != nil do delete(s.levels)
+    for &m in s.inv_diag_cpu { if m.data != nil do cv.mat_destroy(&m) }
+    if s.inv_diag_cpu != nil do delete(s.inv_diag_cpu)
+    s.inv_diag_cpu = {}
     cpmg.destroy(&s.mg)
     s^ = {}
 }

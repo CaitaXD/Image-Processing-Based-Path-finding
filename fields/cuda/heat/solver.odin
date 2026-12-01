@@ -110,6 +110,12 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     for k in 0..<9 { if fine.coef[k].data != nil do cv.mat_destroy(&fine.coef[k]) }
     if fine.active.data != nil do cv.mat_destroy(&fine.active)
     jacobi.workspace_init(&s.jacobi, &s.stencil, allocator)
+    // upload inv_diag from stencil (computed on CPU) into jacobi levels
+    for i in 0..<len(s.stencil.levels) {
+        w2, h2 := s.stencil.mg.levels[i].w, s.stencil.mg.levels[i].h
+        cuda.gpu_mat_upload(s.jacobi.levels[i].inv_diag, &s.stencil.inv_diag_cpu[i])
+        _ = w2; _ = h2
+    }
 }
 
 // Any frame graph capturing these matrices must be destroyed first.

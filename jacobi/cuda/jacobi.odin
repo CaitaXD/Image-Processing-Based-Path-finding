@@ -24,7 +24,7 @@ DEFAULT_CONFIG :: Config{
 
 // Per-level GPU work buffers (mirrors CPU jacobi.Workspace).
 Workspace :: struct {
-    x, b, r: cuda.GpuMat,
+    inv_diag, x, b, r: cuda.GpuMat,
 }
 
 Jacobi :: struct {
@@ -67,7 +67,7 @@ workspace_destroy :: proc(work: ^Jacobi) {
 
 @(private)
 mg_smooth :: proc(f: ^stencil.Kernel, w: Workspace, gw, gh: int, sweeps: int, stream: rawptr) {
-    gpumg.smooth(f.coef, f.inv_diag, w.x, w.b, w.r, gw, gh, stencil.MG_OMEGA, sweeps, stream)
+    gpumg.smooth(f.coef, w.inv_diag, w.x, w.b, w.r, gw, gh, stencil.MG_OMEGA, sweeps, stream)
 }
 
 @(private)
@@ -76,7 +76,7 @@ mg_vcycle :: proc(mg: ^cpmg.Multigrid, levels: []stencil.Kernel, work: []Workspa
     fw := work[l]
     fw_w, fw_h := mg.levels[l].w, mg.levels[l].h
     if l == len(levels) - 1 {
-        gpumg.coarse_smooth(f.coef, f.inv_diag, fw.x, fw.b, fw_w, fw_h, stencil.MG_OMEGA, stencil.MG_COARSE_SWEEPS, stream)
+        gpumg.coarse_smooth(f.coef, fw.inv_diag, fw.x, fw.b, fw_w, fw_h, stencil.MG_OMEGA, stencil.MG_COARSE_SWEEPS, stream)
         return
     }
 
@@ -162,7 +162,7 @@ level_init :: proc(s: ^stencil.Stencil, work: ^Jacobi, i: int) {
 smooth :: proc(s: ^stencil.Stencil, work: ^Jacobi, i: int, sweeps: int, omega: f32, stream: rawptr = nil) {
     l := s.levels[i]
     w, h := s.mg.levels[i].w, s.mg.levels[i].h
-    gpumg.smooth(l.coef, l.inv_diag, work.levels[i].x, work.levels[i].b, work.levels[i].r, w, h, omega, sweeps, stream)
+    gpumg.smooth(l.coef, work.levels[i].inv_diag, work.levels[i].x, work.levels[i].b, work.levels[i].r, w, h, omega, sweeps, stream)
 }
 
 zero :: proc(s: ^stencil.Stencil, work: ^Jacobi, i: int, stream: rawptr = nil) {
