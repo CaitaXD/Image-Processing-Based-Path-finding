@@ -4,7 +4,6 @@ import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
 import gpumg "procimg:multigrid/cuda"
 
-@(private)
 MG_Level :: struct {
     w, h:     int,
     coef:     [9]cuda.GpuMat,
@@ -12,7 +11,6 @@ MG_Level :: struct {
     active:   cuda.GpuMat,
 }
 
-@(private)
 MG_Work :: struct {
     x, b, r: cuda.GpuMat,
 }
@@ -101,26 +99,3 @@ mg_coarsen :: proc(f, c: ^MG_Level_CPU) {
     }
 }
 
-@(private)
-mg_smooth :: proc(f: ^MG_Level, w: MG_Work, sweeps: int, stream: rawptr) {
-    gpumg.smooth(f.coef, f.inv_diag, w.x, w.b, w.r, f.w, f.h, MG_OMEGA, sweeps, stream)
-}
-
-@(private)
-mg_vcycle :: proc(levels: []MG_Level, work: []MG_Work, l: int, stream: rawptr) {
-    f := &levels[l]
-    fw := work[l]
-    if l == len(levels) - 1 {
-        gpumg.coarse_smooth(f.coef, f.inv_diag, fw.x, fw.b, f.w, f.h, MG_OMEGA, MG_COARSE_SWEEPS, stream)
-        return
-    }
-
-    mg_smooth(f, fw, MG_PRE_SWEEPS, stream)
-    gpumg.residual(f.coef, fw.x, fw.b, fw.r, f.w, f.h, stream)
-    c := &levels[l + 1]
-    cw := work[l + 1]
-    gpumg.restrict(fw.r, cw.b, cw.x, f.w, f.h, c.w, c.h, stream)
-    mg_vcycle(levels, work, l + 1, stream)
-    gpumg.prolong(cw.x, f.active, fw.x, f.w, f.h, c.w, c.h, stream)
-    mg_smooth(f, fw, MG_POST_SWEEPS, stream)
-}

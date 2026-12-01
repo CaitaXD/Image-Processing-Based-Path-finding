@@ -12,14 +12,6 @@ Solver :: struct {
     allocator: runtime.Allocator,
 }
 
-// Mutable PCG/V-cycle state, independent of the caller's RHS and solution.
-// Use a separate workspace for each concurrent solve.
-Workspace :: struct {
-    levels: []MG_Work,
-    direction, scalars, control, iteration: cuda.GpuMat,
-    allocator: runtime.Allocator,
-}
-
 // Build and upload a hierarchy from one caller-defined fine operator. No host
 // coefficient matrices are retained. The input may be released on return.
 init :: proc(s: ^Solver, fine: ^MG_Level_CPU, allocator := context.allocator) {
@@ -55,34 +47,3 @@ destroy :: proc(s: ^Solver) {
     s^ = {}
 }
 
-workspace_init :: proc(work: ^Workspace, s: ^Solver, allocator := context.allocator) {
-    assert(work.levels == nil && len(s.levels) > 0)
-    work.allocator = allocator
-    work.levels = make([]MG_Work, len(s.levels), allocator)
-    for l, i in s.levels {
-        work.levels[i] = {
-            x = cuda.gpu_mat_new(i32(l.h), i32(l.w), 5),
-            b = cuda.gpu_mat_new(i32(l.h), i32(l.w), 5),
-            r = cuda.gpu_mat_new(i32(l.h), i32(l.w), 5),
-        }
-    }
-    work.direction = cuda.gpu_mat_new(i32(s.h), i32(s.w), 5)
-    work.scalars = cuda.gpu_mat_new(1, 7, 5)
-    work.control = cuda.gpu_mat_new(1, 1, 4)
-    work.iteration = cuda.gpu_mat_new(1, 1, 4)
-}
-
-workspace_destroy :: proc(work: ^Workspace) {
-    if work.levels == nil do return
-    for l in work.levels {
-        cuda.gpu_mat_destroy(l.x)
-        cuda.gpu_mat_destroy(l.b)
-        cuda.gpu_mat_destroy(l.r)
-    }
-    cuda.gpu_mat_destroy(work.direction)
-    cuda.gpu_mat_destroy(work.scalars)
-    cuda.gpu_mat_destroy(work.control)
-    cuda.gpu_mat_destroy(work.iteration)
-    delete(work.levels, work.allocator)
-    work^ = {}
-}
