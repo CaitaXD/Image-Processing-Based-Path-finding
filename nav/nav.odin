@@ -15,6 +15,8 @@ FlowField :: struct {
     tmp:       cv.Mat(f32),
     lo_wall:   cv.Mat(u8),
     hi_wall:   cv.Mat(u8),
+    laplacian: cv.Mat(f32),
+    compute_laplacian: bool,
 }
 
 flow_init :: proc(f: ^FlowField, walls: cv.Mat(f32), allocator := context.allocator) {
@@ -53,6 +55,19 @@ update :: proc(f: ^FlowField, field: cv.Mat(f32)) {
     cv.div(&f.gx, &f.mag, &f.lo)
     cv.div(&f.gy, &f.mag, &f.hi)
     cv.merge(&f.lo, &f.hi, &f.field)
+
+    if f.compute_laplacian {
+        w := int(field.cols)
+        h := int(field.rows)
+        cv.realloc(&f.laplacian, h, w, context.allocator)
+        kern: cv.Mat(f32)
+        cv.realloc(&kern, 3, 3, context.allocator)
+        defer cv.mat_destroy(&kern)
+        vals := [9]f32{0, 1, 0, 1, -4, 1, 0, 1, 0}
+        copy(kern.data[:9], vals[:])
+        cv.filter_2d(&u, &f.laplacian, &kern)
+        cv.set_to(&f.laplacian, 0, &f.wall_mask)
+    }
 }
 
 @(private)
