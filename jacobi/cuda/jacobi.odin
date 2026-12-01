@@ -69,7 +69,7 @@ workspace_destroy :: proc(work: ^Jacobi) {
 
 @(private)
 mg_smooth :: proc(f: ^stencil.Kernel, w: Workspace, gw, gh: int, sweeps: int, stream: rawptr) {
-    gpumg.smooth(f.coef, w.inv_diag, w.x, w.b, w.r, gw, gh, stencil.MG_OMEGA, sweeps, stream)
+    gpumg.smooth(f.coef, w.inv_diag, w.x, w.b, w.r, gw, gh, 0.7, sweeps, stream)
 }
 
 @(private)
@@ -78,11 +78,11 @@ mg_vcycle :: proc(mg: ^cpmg.Multigrid, levels: []stencil.Kernel, work: []Workspa
     fw := work[l]
     fw_w, fw_h := mg.levels[l].w, mg.levels[l].h
     if l == len(levels) - 1 {
-        gpumg.coarse_smooth(f.coef, fw.inv_diag, fw.x, fw.b, fw_w, fw_h, stencil.MG_OMEGA, stencil.MG_COARSE_SWEEPS, stream)
+        gpumg.coarse_smooth(f.coef, fw.inv_diag, fw.x, fw.b, fw_w, fw_h, 0.7, 40, stream)
         return
     }
 
-    mg_smooth(f, fw, fw_w, fw_h, stencil.MG_PRE_SWEEPS, stream)
+    mg_smooth(f, fw, fw_w, fw_h, 2, stream)
     gpumg.residual(f.coef, fw.x, fw.b, fw.r, fw_w, fw_h, stream)
     c := &levels[l + 1]
     cw := work[l + 1]
@@ -90,7 +90,7 @@ mg_vcycle :: proc(mg: ^cpmg.Multigrid, levels: []stencil.Kernel, work: []Workspa
     gpumg.restrict(fw.r, cw.b, cw.x, fw_w, fw_h, cw_w, cw_h, stream)
     mg_vcycle(mg, levels, work, l + 1, stream)
     gpumg.prolong(cw.x, f.active, fw.x, fw_w, fw_h, cw_w, cw_h, stream)
-    mg_smooth(f, fw, fw_w, fw_h, stencil.MG_POST_SWEEPS, stream)
+    mg_smooth(f, fw, fw_w, fw_h, 2, stream)
 }
 
 // Solve A*x=b with a caller-provided initial guess in x. The result is

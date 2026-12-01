@@ -14,12 +14,6 @@ Kernel :: struct {
 
 
 
-MG_COARSEST :: 16
-MG_OMEGA :: f32(0.7)
-MG_PRE_SWEEPS :: 2
-MG_POST_SWEEPS :: 2
-MG_COARSE_SWEEPS :: 40
-
 @(private)
 upload :: proc(g: ^Kernel, c: ^cpush.Kernel, w, h: int) {
     for k in 0..<9 {

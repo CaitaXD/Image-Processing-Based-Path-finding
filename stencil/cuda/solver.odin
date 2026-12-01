@@ -19,7 +19,7 @@ Stencil :: struct {
 init :: proc(s: ^Stencil, fine: ^cpush.Kernel, w, h: int, allocator := context.allocator) {
     assert(s.levels == nil && w > 0 && h > 0)
     s.allocator = allocator
-    cpmg.init(&s.mg, w, h, MG_COARSEST, allocator)
+    cpmg.init(&s.mg, w, h, 16, allocator)
     count := len(s.mg.levels)
 
     // Build the full CPU-side hierarchy from the fine operator, mirroring CPU.
