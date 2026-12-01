@@ -1,7 +1,6 @@
 package heat
 
 import rl "vendor:raylib"
-import "procimg:maps"
 import cv "procimg:odin-opencv"
 
 update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver) {
@@ -19,7 +18,7 @@ update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver) {
     for y in 0..<height {
         for x in 0..<width {
             index := x + y * width
-            if cv.at(&s.navmap, x, y)^ == maps.OBSTACLE {
+            if cv.at(&s.navmap, x, y)^ <= 0 {
                 pixels[index] = {0, 0, 0, 0}
             } else {
                 pixels[index] = heat_color(cv.at(&s.field, x, y)^ * inv_max)

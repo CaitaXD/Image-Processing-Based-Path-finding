@@ -1,7 +1,6 @@
 package heat_cuda
 
 import rl "vendor:raylib"
-import "procimg:maps"
 import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
 
@@ -25,7 +24,7 @@ update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver) {
     for y in 0..<height {
         for x in 0..<width {
             index := x + y * width
-            if cv.at(&navmap_cpu, x, y)^ == maps.OBSTACLE {
+            if cv.at(&navmap_cpu, x, y)^ <= 0 {
                 pixels[index] = {0, 0, 0, 0}
             } else {
                 pixels[index] = heat_color(cv.at(&field_cpu, x, y)^ * inv_max)
