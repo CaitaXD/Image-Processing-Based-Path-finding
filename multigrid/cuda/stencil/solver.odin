@@ -7,7 +7,7 @@ import cpmg "procimg:multigrid"
 import cpush "procimg:multigrid/stencil"
 
 // The uploaded operator is read-only during solves and can be shared by workspaces.
-Solver :: struct {
+Stencil :: struct {
     w, h: int,
     mg: cpmg.Multigrid,
     levels: []Kernel,
@@ -16,7 +16,7 @@ Solver :: struct {
 
 // Build and upload a hierarchy from one caller-defined fine operator. No host
 // coefficient matrices are retained. The input may be released on return.
-init :: proc(s: ^Solver, fine: ^cpush.Kernel, w, h: int, allocator := context.allocator) {
+init :: proc(s: ^Stencil, fine: ^cpush.Kernel, w, h: int, allocator := context.allocator) {
     assert(s.levels == nil && w > 0 && h > 0)
     s.w, s.h = w, h
     s.allocator = allocator
@@ -49,7 +49,7 @@ init :: proc(s: ^Solver, fine: ^cpush.Kernel, w, h: int, allocator := context.al
 
 // Destroy captured graphs and finish in-flight work before releasing either
 // the solver or its workspace.
-destroy :: proc(s: ^Solver) {
+destroy :: proc(s: ^Stencil) {
     for &l in s.levels {
         for m in l.coef do cuda.gpu_mat_destroy(m)
         cuda.gpu_mat_destroy(l.inv_diag)

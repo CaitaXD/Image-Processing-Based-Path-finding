@@ -13,9 +13,7 @@ Kernel :: struct {
     active:   cuda.GpuMat,
 }
 
-LevelWorkspace :: struct {
-    x, b, r: cuda.GpuMat,
-}
+
 
 MG_COARSEST :: 16
 MG_OMEGA :: f32(0.7)

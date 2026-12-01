@@ -42,12 +42,12 @@ caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
         }
     }
 
-    s: stencil.Solver
+    s: stencil.Stencil
     stencil.init(&s, &fine, w, h)
     for k in 0..<9 { if fine.coef[k].data != nil do cv.mat_destroy(&fine.coef[k]) }
     if fine.active.data != nil do cv.mat_destroy(&fine.active)
     defer stencil.destroy(&s)
-    direct, captured: jacobi.Workspace
+    direct, captured: jacobi.Jacobi
     jacobi.workspace_init(&direct, &s)
     defer jacobi.workspace_destroy(&direct)
     jacobi.workspace_init(&captured, &s)

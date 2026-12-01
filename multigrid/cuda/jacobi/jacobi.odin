@@ -21,16 +21,21 @@ DEFAULT_CONFIG :: Config{
     coarse_sweeps = 40,
 }
 
+// Per-level GPU work buffers (mirrors CPU jacobi.Workspace).
 Workspace :: struct {
-    levels: []stencil.LevelWorkspace,
+    x, b, r: cuda.GpuMat,
+}
+
+Jacobi :: struct {
+    levels: []Workspace,
     direction, scalars, control, iteration: cuda.GpuMat,
     allocator: runtime.Allocator,
 }
 
-workspace_init :: proc(work: ^Workspace, s: ^stencil.Solver, allocator := context.allocator) {
+workspace_init :: proc(work: ^Jacobi, s: ^stencil.Stencil, allocator := context.allocator) {
     assert(work.levels == nil && len(s.levels) > 0)
     work.allocator = allocator
-    work.levels = make([]stencil.LevelWorkspace, len(s.levels), allocator)
+    work.levels = make([]Workspace, len(s.levels), allocator)
     for l, i in s.levels {
         work.levels[i] = {
             x = cuda.gpu_mat_new(i32(l.h), i32(l.w), 5),
@@ -44,7 +49,7 @@ workspace_init :: proc(work: ^Workspace, s: ^stencil.Solver, allocator := contex
     work.iteration = cuda.gpu_mat_new(1, 1, 4)
 }
 
-workspace_destroy :: proc(work: ^Workspace) {
+workspace_destroy :: proc(work: ^Jacobi) {
     if work.levels == nil do return
     for l in work.levels {
         cuda.gpu_mat_destroy(l.x)
@@ -60,12 +65,12 @@ workspace_destroy :: proc(work: ^Workspace) {
 }
 
 @(private)
-mg_smooth :: proc(f: ^stencil.Kernel, w: stencil.LevelWorkspace, sweeps: int, stream: rawptr) {
+mg_smooth :: proc(f: ^stencil.Kernel, w: Workspace, sweeps: int, stream: rawptr) {
     gpumg.smooth(f.coef, f.inv_diag, w.x, w.b, w.r, f.w, f.h, stencil.MG_OMEGA, sweeps, stream)
 }
 
 @(private)
-mg_vcycle :: proc(levels: []stencil.Kernel, work: []stencil.LevelWorkspace, l: int, stream: rawptr) {
+mg_vcycle :: proc(levels: []stencil.Kernel, work: []Workspace, l: int, stream: rawptr) {
     f := &levels[l]
     fw := work[l]
     if l == len(levels) - 1 {
@@ -86,7 +91,7 @@ mg_vcycle :: proc(levels: []stencil.Kernel, work: []stencil.LevelWorkspace, l: i
 // Solve A*x=b with a caller-provided initial guess in x. The result is
 // written in place; b is unchanged. Both must be distinct, full-sized f32
 // device matrices. Returns the number of PCG iterations.
-solve :: proc(s: ^stencil.Solver, work: ^Workspace, b, x: cuda.GpuMat, max_iter := 5000, tol := f32(1e-2)) -> int {
+solve :: proc(s: ^stencil.Stencil, work: ^Jacobi, b, x: cuda.GpuMat, max_iter := 5000, tol := f32(1e-2)) -> int {
     if max_iter <= 0 do return 0
     prepare(s, work, b, x, tol)
     if gpumg.read_int(work.control) != 0 do return 0
@@ -101,7 +106,7 @@ solve :: proc(s: ^stencil.Solver, work: ^Workspace, b, x: cuda.GpuMat, max_iter 
 
 // Enqueue the same initialization used by solve. For graph execution, capture
 // this after updating b/x and before the conditional iteration node.
-prepare :: proc(s: ^stencil.Solver, work: ^Workspace, b, x: cuda.GpuMat, tol: f32, stream: rawptr = nil) {
+prepare :: proc(s: ^stencil.Stencil, work: ^Jacobi, b, x: cuda.GpuMat, tol: f32, stream: rawptr = nil) {
     assert(b.ptr != nil && x.ptr != nil)
     assert(int(cuda.gpu_mat_rows(b)) == s.h && int(cuda.gpu_mat_cols(b)) == s.w)
     assert(int(cuda.gpu_mat_rows(x)) == s.h && int(cuda.gpu_mat_cols(x)) == s.w)
@@ -116,7 +121,7 @@ prepare :: proc(s: ^stencil.Solver, work: ^Workspace, b, x: cuda.GpuMat, tol: f3
 }
 
 @(private)
-cg_step :: proc(s: ^stencil.Solver, work: ^Workspace, x: cuda.GpuMat, stream: rawptr) {
+cg_step :: proc(s: ^stencil.Stencil, work: ^Jacobi, x: cuda.GpuMat, stream: rawptr) {
     f := &s.levels[0]
     fw := work.levels[0]
     gpumg.apply_dot(f.coef, work.direction, fw.r, work.scalars, 3, s.w, s.h, stream)
@@ -131,7 +136,7 @@ cg_step :: proc(s: ^stencil.Solver, work: ^Workspace, x: cuda.GpuMat, stream: ra
 // Capture a reusable conditional loop. The caller owns the graph and must
 // attach a prefix that calls prepare with the same x, workspace and tolerance.
 // All device buffers referenced by the graph must stay alive until destruction.
-capture_iterations :: proc(s: ^stencil.Solver, work: ^Workspace, x: cuda.GpuMat, max_iter: int, tol: f32) -> rawptr {
+capture_iterations :: proc(s: ^stencil.Stencil, work: ^Jacobi, x: cuda.GpuMat, max_iter: int, tol: f32) -> rawptr {
     assert(max_iter > 0)
     graph := gpumg.conditional_create(work.control)
     stream := gpumg.conditional_capture_begin(graph)
@@ -142,36 +147,36 @@ capture_iterations :: proc(s: ^stencil.Solver, work: ^Workspace, x: cuda.GpuMat,
 }
 
 // Reads the status of the most recent conditional graph launch.
-graph_status :: proc(work: ^Workspace) -> (iterations: i32, converged: bool) {
+graph_status :: proc(work: ^Jacobi) -> (iterations: i32, converged: bool) {
     return gpumg.read_int(work.iteration), gpumg.read_int(work.control) != 0
 }
 
 // level_init is a no-op on CUDA: inv_diag is computed during upload.
-level_init :: proc(s: ^stencil.Solver, work: ^Workspace, i: int) {
+level_init :: proc(s: ^stencil.Stencil, work: ^Jacobi, i: int) {
     _ = s; _ = work; _ = i
 }
 
-smooth :: proc(s: ^stencil.Solver, work: ^Workspace, i: int, sweeps: int, omega: f32, stream: rawptr = nil) {
+smooth :: proc(s: ^stencil.Stencil, work: ^Jacobi, i: int, sweeps: int, omega: f32, stream: rawptr = nil) {
     l := s.levels[i]
     gpumg.smooth(l.coef, l.inv_diag, work.levels[i].x, work.levels[i].b, work.levels[i].r, l.w, l.h, omega, sweeps, stream)
 }
 
-zero :: proc(s: ^stencil.Solver, work: ^Workspace, i: int, stream: rawptr = nil) {
+zero :: proc(s: ^stencil.Stencil, work: ^Jacobi, i: int, stream: rawptr = nil) {
     l := s.levels[i]
     gpumg.fill(work.levels[i].x, 0, l.w, l.h, stream)
 }
 
-restrict :: proc(s: ^stencil.Solver, work: ^Workspace, fi, ci: int, stream: rawptr = nil) {
+restrict :: proc(s: ^stencil.Stencil, work: ^Jacobi, fi, ci: int, stream: rawptr = nil) {
     fw := s.levels[fi]; cw := s.levels[ci]
     gpumg.restrict(work.levels[fi].r, work.levels[ci].b, work.levels[ci].x, fw.w, fw.h, cw.w, cw.h, stream)
 }
 
-prolong_add :: proc(s: ^stencil.Solver, work: ^Workspace, fi, ci: int, stream: rawptr = nil) {
+prolong_add :: proc(s: ^stencil.Stencil, work: ^Jacobi, fi, ci: int, stream: rawptr = nil) {
     fw := s.levels[fi]; cw := s.levels[ci]
     gpumg.prolong(work.levels[ci].x, fw.active, work.levels[fi].x, fw.w, fw.h, cw.w, cw.h, stream)
 }
 
-vcycle :: proc(s: ^stencil.Solver, work: ^Workspace, index: int, stream: rawptr = nil) {
+vcycle :: proc(s: ^stencil.Stencil, work: ^Jacobi, index: int, stream: rawptr = nil) {
     mg_vcycle(s.levels, work.levels, index, stream)
 }
 

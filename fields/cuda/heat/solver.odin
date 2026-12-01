@@ -11,8 +11,8 @@ import jacobi "procimg:multigrid/cuda/jacobi"
 import stencil "procimg:multigrid/stencil"
 
 HeatSolver :: struct {
-    solver:       mg.Solver,
-    workspace:    jacobi.Workspace,
+    stencil:     mg.Stencil,
+    jacobi:      jacobi.Jacobi,
     w, h:         int,
 
     navmap:       cuda.GpuMat,
@@ -105,18 +105,18 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     cv.realloc(&fine.active, h, w, allocator)
     for k in 0..<9 { cv.realloc(&fine.coef[k], h, w, allocator) }
     mg_fill_fine(s, &fine)
-    mg.init(&s.solver, &fine, w, h, allocator)
+    mg.init(&s.stencil, &fine, w, h, allocator)
     // destroy fine (data copied inside init)
     for k in 0..<9 { if fine.coef[k].data != nil do cv.mat_destroy(&fine.coef[k]) }
     if fine.active.data != nil do cv.mat_destroy(&fine.active)
-    jacobi.workspace_init(&s.workspace, &s.solver, allocator)
+    jacobi.workspace_init(&s.jacobi, &s.stencil, allocator)
 }
 
 // Any frame graph capturing these matrices must be destroyed first.
 destroy :: proc(s: ^HeatSolver) {
     if s.field.ptr == nil do return
-    jacobi.workspace_destroy(&s.workspace)
-    mg.destroy(&s.solver)
+    jacobi.workspace_destroy(&s.jacobi)
+    mg.destroy(&s.stencil)
     mats := [?]cuda.GpuMat{s.navmap, s.field, s.coverage, s.inv_sqrt, s.inv_sqrt_safe,
                           s.diffuse_input, s.rhs, s.solution}
     for m in mats do cuda.gpu_mat_destroy(m)
@@ -243,7 +243,7 @@ solve_steady :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol
 
 solve_steady_gpu :: proc(s: ^HeatSolver, source: cuda.GpuMat, max_iter := 5000, tol := f32(1e-2)) -> int {
     transform_inputs(s, source, nil)
-    iters := jacobi.solve(&s.solver, &s.workspace, s.rhs, s.solution, max_iter, tol)
+    iters := jacobi.solve(&s.stencil, &s.jacobi, s.rhs, s.solution, max_iter, tol)
     capture_finalize(s, nil)
     return iters
 }
@@ -257,7 +257,7 @@ transform_inputs :: proc(s: ^HeatSolver, source: cuda.GpuMat, stream: rawptr) {
 
 capture_setup :: proc(s: ^HeatSolver, source: cuda.GpuMat, tol: f32, stream: rawptr) {
     transform_inputs(s, source, stream)
-    jacobi.prepare(&s.solver, &s.workspace, s.rhs, s.solution, tol, stream)
+    jacobi.prepare(&s.stencil, &s.jacobi, s.rhs, s.solution, tol, stream)
 }
 
 capture_finalize :: proc(s: ^HeatSolver, stream: rawptr) {
@@ -265,9 +265,9 @@ capture_finalize :: proc(s: ^HeatSolver, stream: rawptr) {
 }
 
 capture_iterations :: proc(s: ^HeatSolver, max_iter: int, tol: f32) -> rawptr {
-    return jacobi.capture_iterations(&s.solver, &s.workspace, s.solution, max_iter, tol)
+    return jacobi.capture_iterations(&s.stencil, &s.jacobi, s.solution, max_iter, tol)
 }
 
 graph_status :: proc(s: ^HeatSolver) -> (iterations: i32, converged: bool) {
-    return jacobi.graph_status(&s.workspace)
+    return jacobi.graph_status(&s.jacobi)
 }
