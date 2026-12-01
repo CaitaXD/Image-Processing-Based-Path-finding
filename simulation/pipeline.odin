@@ -81,7 +81,7 @@ pipeline_masks :: proc(s: ^Simulation) {
 }
 
 pipeline_heat :: proc(s: ^Simulation) {
-	s.last_heat_iterations = heat.solve_steady(&s.heat, &s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+	s.last_heat_iterations = heat.solve(&s.heat, &s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
 }
 
 pipeline_flow :: proc(s: ^Simulation) {

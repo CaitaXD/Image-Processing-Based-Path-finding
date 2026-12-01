@@ -1,8 +1,6 @@
 package nav
 
 import "base:runtime"
-import "procimg:fields/heat"
-import "procimg:maps"
 import cv "procimg:odin-opencv"
 
 FlowField :: struct {

@@ -328,7 +328,7 @@ steady_solution_is_a_fixed_point_of_step :: proc(t: ^testing.T) {
     src, err_src := splat_goal_disc(walls, [2]int{12, 24}, 1.0, context.temp_allocator)
     assert(err_src == .None)
 
-    iterations := solve_steady(&s, &src)
+    iterations := solve(&s, &src)
     fmt.printf("steady solve: %d iterations\n", iterations)
 
     n := int(s.field.rows * s.field.cols)

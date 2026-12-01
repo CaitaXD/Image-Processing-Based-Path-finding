@@ -6,6 +6,7 @@ import "procimg:maps"
 import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
 import mg "procimg:multigrid/cuda/stencil"
+import stencil "procimg:multigrid/stencil"
 
 HeatSolver :: struct {
     solver:       mg.Solver,
@@ -125,35 +126,13 @@ solver_destroy :: proc(s: ^HeatSolver) {
 mg_fill_fine :: proc(s: ^HeatSolver, f: ^mg.MG_Level_CPU) {
     w := f.w
     h := f.h
-    for k in 0..<9 {
-        for i in 0..<w * h {
-            f.coef[k].data[i] = 0
-        }
-    }
+    stencil.build_fine(f.coef[:], &f.active, s.inv_sqrt_cpu.data[:w*h], s.kernel_cpu.data[:9], w, h)
     for i in 0..<w * h {
-        f.active.data[i] = 0
-    }
-
-    for y in 0..<h {
-        for x in 0..<w {
-            i := x + y * w
-            inv := s.inv_sqrt_cpu.data[i]
-            if inv == 0 {
-                f.coef[4].data[i] = 1
-                f.inv_diag.data[i] = 1
-                continue
-            }
-            f.active.data[i] = 1
-            f.coef[4].data[i] = 1 - inv * inv * s.kernel_cpu.data[4]
+        inv := s.inv_sqrt_cpu.data[i]
+        if inv == 0 {
+            f.inv_diag.data[i] = 1
+        } else {
             f.inv_diag.data[i] = 1 / f.coef[4].data[i]
-            for k in 0..<9 {
-                if k == 4 do continue
-                nx := x + k % 3 - 1
-                ny := y + k / 3 - 1
-                if nx < 0 || ny < 0 || nx >= w || ny >= h do continue
-                j := nx + ny * w
-                f.coef[k].data[i] = -inv * s.kernel_cpu.data[k] * s.inv_sqrt_cpu.data[j]
-            }
         }
     }
 }

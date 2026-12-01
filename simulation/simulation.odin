@@ -93,7 +93,7 @@ reset :: proc(s: ^Simulation) {
 rebuild :: proc(s: ^Simulation) {
     seed := SEED + s.generation
     if s.movement != .GREEDY {
-        heat.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+        heat.init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
     }
     units_comb_filter(&s.units, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
     cv.realloc(&s.goal_dist, s.dims[1], s.dims[0])
@@ -115,7 +115,7 @@ rebuild :: proc(s: ^Simulation) {
     s.rng_state = seed
     cv.realloc(&s.units_next, int(s.units.rows), int(s.units.cols))
     if s.movement != .GREEDY {
-        heat.solve_steady(&s.heat, &s.goal)
+        heat.solve(&s.heat, &s.goal)
         nav.flow_init(&s.flow, s.navmap)
         nav.update(&s.flow, s.heat.field)
     }
