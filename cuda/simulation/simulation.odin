@@ -98,7 +98,7 @@ rebuild :: proc(s: ^Simulation) {
     seed := SEED + s.generation
     pipeline_graph_destroy(s)
     if s.movement != .GREEDY {
-        heat_cuda.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+        heat_cuda.init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
     }
     units_cpu: cv.Mat(f32)
     units_comb_filter(&units_cpu, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)

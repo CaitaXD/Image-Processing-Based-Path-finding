@@ -24,7 +24,7 @@ routing_advances_units :: proc(t: ^testing.T) {
     pipeline_headless_fill(&s, SEED, 100)
     defer {
         pipeline_graph_destroy(&s)
-        heat_cuda.solver_destroy(&s.heat)
+        heat_cuda.destroy(&s.heat)
     }
     s.movement = .HEAT
     assert(s.pipe.frame_graph != nil, "heat must use the parent frame graph")

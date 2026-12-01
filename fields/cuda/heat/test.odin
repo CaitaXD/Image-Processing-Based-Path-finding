@@ -37,7 +37,7 @@ isolated_cell_decays :: proc(t: ^testing.T) {
 
     s, err := solver(walls, 0.5, 0.1, context.temp_allocator)
     assert(err == .None)
-    defer solver_destroy(&s)
+    defer destroy(&s)
     // set field via CPU mirror upload
     initial: cv.Mat(f32)
     cv.realloc(&initial, s.h, s.w)
@@ -62,7 +62,7 @@ walls_block :: proc(t: ^testing.T) {
 
     s, err := solver(walls, 0.5, 0.01, context.temp_allocator)
     assert(err == .None)
-    defer solver_destroy(&s)
+    defer destroy(&s)
 
     source, err_source := splat_heat_source(walls, [2]int{12, 24}, 3, 1, context.temp_allocator)
     assert(err_source == .None)

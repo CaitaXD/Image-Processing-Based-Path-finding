@@ -40,9 +40,9 @@ caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
     }
 
     s: Solver
-    solver_init(&s, &fine)
+    init(&s, &fine)
     mg_level_cpu_destroy(&fine)
-    defer solver_destroy(&s)
+    defer destroy(&s)
     direct, captured: Workspace
     workspace_init(&direct, &s)
     defer workspace_destroy(&direct)

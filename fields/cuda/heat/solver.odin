@@ -44,8 +44,8 @@ kernel_init :: proc(k: ^cv.Mat(f32), rate, decay: f32, allocator := context.allo
     copy(k.data[:9], values[:])
 }
 
-solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) {
-    solver_destroy(s)
+init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) {
+    destroy(s)
     s.decay = decay
     keep := 1.0 - clamp(decay, 0.0, 1.0)
 
@@ -103,15 +103,15 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     mg.mg_level_cpu_ensure(&fine, w, h, allocator)
     defer mg.mg_level_cpu_destroy(&fine)
     mg_fill_fine(s, &fine)
-    mg.solver_init(&s.solver, &fine, allocator)
+    mg.init(&s.solver, &fine, allocator)
     mg.workspace_init(&s.workspace, &s.solver, allocator)
 }
 
 // Any frame graph capturing these matrices must be destroyed first.
-solver_destroy :: proc(s: ^HeatSolver) {
+destroy :: proc(s: ^HeatSolver) {
     if s.field.ptr == nil do return
     mg.workspace_destroy(&s.workspace)
-    mg.solver_destroy(&s.solver)
+    mg.destroy(&s.solver)
     mats := [?]cuda.GpuMat{s.navmap, s.field, s.coverage, s.inv_sqrt, s.inv_sqrt_safe,
                           s.diffuse_input, s.rhs, s.solution}
     for m in mats do cuda.gpu_mat_destroy(m)
@@ -138,7 +138,7 @@ mg_fill_fine :: proc(s: ^HeatSolver, f: ^mg.MG_Level_CPU) {
 }
 
 solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) -> (s: HeatSolver, err: runtime.Allocator_Error) #optional_allocator_error {
-    solver_init(&s, navmap, rate, decay, allocator)
+    init(&s, navmap, rate, decay, allocator)
     return
 }
 

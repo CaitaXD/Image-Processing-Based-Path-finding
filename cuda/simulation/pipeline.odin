@@ -155,7 +155,7 @@ pipeline_headless_fill :: proc(s: ^Simulation, seed: u64, unit_count := UNIT_COU
 	s.dims = {W, H}
 	s.generation = 0
 	maps.cellular_automata(&s.navmap, s.dims, seed, &s.automata)
-	heat_cuda.solver_init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+	heat_cuda.init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
 
 	units_cpu: cv.Mat(f32)
 	units_comb_filter(&units_cpu, s.navmap, seed, unit_count, SPAWN_FRACTION)
