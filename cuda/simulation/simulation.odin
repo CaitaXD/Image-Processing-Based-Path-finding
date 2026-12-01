@@ -149,19 +149,10 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
         s.map_gray = make_slice([]u8, W * H)
     }
     
-    min_val := u8(255)
-    max_val := u8(0)
-    for i in 0..<W * H {
-        v := resized_u8.data[i]
-        if v < min_val { min_val = v }
-        if v > max_val { max_val = v }
-    }
-    range := f32(max_val) - f32(min_val)
-    if range < 1 { range = 1 }
     for y in 0..<H {
         for x in 0..<W {
-            val := (f32(resized_u8.data[x + y * W]) - f32(min_val)) / range
-            s.map_gray[x + y * W] = u8(val * 255)
+            val := f32(resized_u8.data[x + y * W]) / 255.0
+            s.map_gray[x + y * W] = resized_u8.data[x + y * W]
             s.navmap.data[x + y * W] = val
         }
     }
