@@ -36,7 +36,7 @@ cellular_automata :: proc(g: ^cv.Mat(f32), dims: [2]int, seed: u64, ws: ^Automat
         for y in 0..<dims[1] {
             noise := rand.float32(gen)
             if noise >= obstacle_rate {
-                cv.at(g, x, y)^ = WALKABLE
+                cv.at(g, x, y)^ = noise
             }
         }
     }

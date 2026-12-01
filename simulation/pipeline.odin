@@ -57,7 +57,7 @@ pipeline_setup :: proc(s: ^Simulation) {
 pipeline_masks :: proc(s: ^Simulation) {
 	p := s.pipe
 	for i in 0..<int(p.board.rows * p.board.cols) {
-		if s.navmap.data[i] != maps.WALKABLE {
+		if s.navmap.data[i] <= 0 {
 			p.board.data[i] = 0
 			continue
 		}
@@ -100,7 +100,7 @@ resample_units :: proc(
 
 	trash := 0
 	for i in 0..<w * h {
-		if navmap.data[i] != maps.WALKABLE {
+		if navmap.data[i] <= 0 {
 			trash = i
 			break
 		}
@@ -111,7 +111,7 @@ resample_units :: proc(
 	}
 
 	for i in 0..<w * h {
-		if units.data[i] > 0 && navmap.data[i] == maps.WALKABLE {
+		if units.data[i] > 0 && navmap.data[i] > 0 {
 			map_x.data[i] = f32(i % w)
 			map_y.data[i] = f32(i / w)
 		}
@@ -122,7 +122,7 @@ resample_units :: proc(
 		for y in 0..<h {
 			for x in 0..<w {
 				i := x + y * w
-				if units.data[i] <= 0 || navmap.data[i] != maps.WALKABLE {
+				if units.data[i] <= 0 || navmap.data[i] <= 0 {
 					continue
 				}
 				if map_x.data[i] != f32(x) || map_y.data[i] != f32(y) {
@@ -169,7 +169,7 @@ resample_units :: proc(
 						continue
 					}
 					j := nx + ny * w
-					if navmap.data[j] != maps.WALKABLE || map_x.data[j] >= 0 {
+					if navmap.data[j] <= 0 || map_x.data[j] >= 0 {
 						continue
 					}
 					dest = j
@@ -185,7 +185,7 @@ resample_units :: proc(
 							continue
 						}
 						j := nx + ny * w
-						if navmap.data[j] != maps.WALKABLE || map_x.data[j] >= 0 {
+						if navmap.data[j] <= 0 || map_x.data[j] >= 0 {
 							continue
 						}
 						along := f32(c[0]) * dir[0] + f32(c[1]) * dir[1]
@@ -229,7 +229,7 @@ advect_goals :: proc(s: ^Simulation) {
 	t := f32(s.frame) * 0.03
 	for y in 0..<h {
 		for x in 0..<w {
-			if s.navmap.data[x + y * w] != maps.WALKABLE {
+			if s.navmap.data[x + y * w] <= 0 {
 				p.goal_flow.data[x + y * w] = {0, 0}
 				continue
 			}

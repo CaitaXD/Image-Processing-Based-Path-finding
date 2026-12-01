@@ -140,7 +140,7 @@ pipeline_keeps_the_images_alive :: proc(t: ^testing.T) {
 		if value != value || value > 3.0e38 || value < -3.0e38 {
 			finite = false
 		}
-		if s.navmap.data[i] != maps.WALKABLE {
+		if s.navmap.data[i] <= 0 {
 			continue
 		}
 		walkable += 1
@@ -231,7 +231,7 @@ pipeline_flow_basin :: proc(t: ^testing.T) {
 	for y in 1..<h - 1 {
 		for x in 1..<w - 1 {
 			start := x + y * w
-			if s.navmap.data[start] != maps.WALKABLE {
+			if s.navmap.data[start] <= 0 {
 				continue
 			}
 			if s.goal.data[start] > 0 {
