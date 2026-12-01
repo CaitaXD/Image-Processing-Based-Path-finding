@@ -9,6 +9,7 @@ WALKABLE :: f32(1)
 
 Automata_Workspace :: struct {
     neighbours:  cv.Mat(f32),
+    binary:      cv.Mat(f32),
     to_walkable: cv.Mat(f32),
     to_obstacle: cv.Mat(f32),
     unchanged:   cv.Mat(f32),
@@ -20,6 +21,7 @@ Automata_Workspace :: struct {
 cellular_automata :: proc(g: ^cv.Mat(f32), dims: [2]int, seed: u64, ws: ^Automata_Workspace, obstacle_rate:f32=0.45, relaxation_steps := 5) {
     cv.realloc(g, dims[1], dims[0])
     cv.realloc(&ws.neighbours, dims[1], dims[0])
+    cv.realloc(&ws.binary, dims[1], dims[0])
     cv.realloc(&ws.to_walkable, dims[1], dims[0])
     cv.realloc(&ws.to_obstacle, dims[1], dims[0])
     cv.realloc(&ws.unchanged, dims[1], dims[0])
@@ -44,7 +46,8 @@ cellular_automata :: proc(g: ^cv.Mat(f32), dims: [2]int, seed: u64, ws: ^Automat
     src := g
     dst := &ws.tmp
     for _ in 0..<relaxation_steps {
-        cv.filter_2d(src, &ws.neighbours, &ws.ring)
+        cv.threshold(src, &ws.binary, 0.5, 1, .BINARY)
+        cv.filter_2d(&ws.binary, &ws.neighbours, &ws.ring)
         cv.threshold(&ws.neighbours, &ws.to_walkable, 4.5, 1, .BINARY)
         cv.threshold(&ws.neighbours, &ws.to_obstacle, 3.5, 1, .BINARY_INV)
         cv.add(&ws.to_walkable, &ws.to_obstacle, &ws.unchanged)
