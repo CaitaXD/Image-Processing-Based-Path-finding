@@ -3,6 +3,7 @@ package multigrid_jacobi_cuda
 import cuda "procimg:odin-opencv/cuda"
 import gpumg "procimg:multigrid/cuda"
 import stencil "procimg:multigrid/cuda/stencil"
+import cpmg "procimg:multigrid"
 import "base:runtime"
 
 // Mutable PCG/V-cycle state, independent of the caller's RHS and solution.
@@ -36,11 +37,11 @@ workspace_init :: proc(work: ^Jacobi, s: ^stencil.Stencil, allocator := context.
     assert(work.levels == nil && len(s.levels) > 0)
     work.allocator = allocator
     work.levels = make([]Workspace, len(s.levels), allocator)
-    for l, i in s.levels {
+    for i in 0..<len(s.levels) {
         work.levels[i] = {
-            x = cuda.gpu_mat_new(i32(l.h), i32(l.w), 5),
-            b = cuda.gpu_mat_new(i32(l.h), i32(l.w), 5),
-            r = cuda.gpu_mat_new(i32(l.h), i32(l.w), 5),
+            x = cuda.gpu_mat_new(i32(s.mg.levels[i].h), i32(s.mg.levels[i].w), 5),
+            b = cuda.gpu_mat_new(i32(s.mg.levels[i].h), i32(s.mg.levels[i].w), 5),
+            r = cuda.gpu_mat_new(i32(s.mg.levels[i].h), i32(s.mg.levels[i].w), 5),
         }
     }
     work.direction = cuda.gpu_mat_new(i32(s.h), i32(s.w), 5)
@@ -65,27 +66,29 @@ workspace_destroy :: proc(work: ^Jacobi) {
 }
 
 @(private)
-mg_smooth :: proc(f: ^stencil.Kernel, w: Workspace, sweeps: int, stream: rawptr) {
-    gpumg.smooth(f.coef, f.inv_diag, w.x, w.b, w.r, f.w, f.h, stencil.MG_OMEGA, sweeps, stream)
+mg_smooth :: proc(f: ^stencil.Kernel, w: Workspace, gw, gh: int, sweeps: int, stream: rawptr) {
+    gpumg.smooth(f.coef, f.inv_diag, w.x, w.b, w.r, gw, gh, stencil.MG_OMEGA, sweeps, stream)
 }
 
 @(private)
-mg_vcycle :: proc(levels: []stencil.Kernel, work: []Workspace, l: int, stream: rawptr) {
+mg_vcycle :: proc(mg: ^cpmg.Multigrid, levels: []stencil.Kernel, work: []Workspace, l: int, stream: rawptr) {
     f := &levels[l]
     fw := work[l]
+    fw_w, fw_h := mg.levels[l].w, mg.levels[l].h
     if l == len(levels) - 1 {
-        gpumg.coarse_smooth(f.coef, f.inv_diag, fw.x, fw.b, f.w, f.h, stencil.MG_OMEGA, stencil.MG_COARSE_SWEEPS, stream)
+        gpumg.coarse_smooth(f.coef, f.inv_diag, fw.x, fw.b, fw_w, fw_h, stencil.MG_OMEGA, stencil.MG_COARSE_SWEEPS, stream)
         return
     }
 
-    mg_smooth(f, fw, stencil.MG_PRE_SWEEPS, stream)
-    gpumg.residual(f.coef, fw.x, fw.b, fw.r, f.w, f.h, stream)
+    mg_smooth(f, fw, fw_w, fw_h, stencil.MG_PRE_SWEEPS, stream)
+    gpumg.residual(f.coef, fw.x, fw.b, fw.r, fw_w, fw_h, stream)
     c := &levels[l + 1]
     cw := work[l + 1]
-    gpumg.restrict(fw.r, cw.b, cw.x, f.w, f.h, c.w, c.h, stream)
-    mg_vcycle(levels, work, l + 1, stream)
-    gpumg.prolong(cw.x, f.active, fw.x, f.w, f.h, c.w, c.h, stream)
-    mg_smooth(f, fw, stencil.MG_POST_SWEEPS, stream)
+    cw_w, cw_h := mg.levels[l+1].w, mg.levels[l+1].h
+    gpumg.restrict(fw.r, cw.b, cw.x, fw_w, fw_h, cw_w, cw_h, stream)
+    mg_vcycle(mg, levels, work, l + 1, stream)
+    gpumg.prolong(cw.x, f.active, fw.x, fw_w, fw_h, cw_w, cw_h, stream)
+    mg_smooth(f, fw, fw_w, fw_h, stencil.MG_POST_SWEEPS, stream)
 }
 
 // Solve A*x=b with a caller-provided initial guess in x. The result is
@@ -116,7 +119,7 @@ prepare :: proc(s: ^stencil.Stencil, work: ^Jacobi, b, x: cuda.GpuMat, tol: f32,
     gpumg.residual_dot(f.coef, x, b, fw.b, work.scalars, 0, s.w, s.h, stream)
     gpumg.dot_device(fw.b, fw.b, work.scalars, 1, s.w, s.h, stream)
     gpumg.conjugate_gradient_init(x, fw.x, work.scalars, work.control, work.iteration, tol, s.w, s.h, stream)
-    mg_vcycle(s.levels, work.levels, 0, stream)
+    mg_vcycle(&s.mg, s.levels[:], work.levels, 0, stream)
     gpumg.copy_dot(fw.x, work.direction, fw.b, work.scalars, 2, s.w, s.h, stream)
 }
 
@@ -127,7 +130,7 @@ cg_step :: proc(s: ^stencil.Stencil, work: ^Jacobi, x: cuda.GpuMat, stream: rawp
     gpumg.apply_dot(f.coef, work.direction, fw.r, work.scalars, 3, s.w, s.h, stream)
     gpumg.conjugate_gradient_update_vr(x, fw.b, work.direction, fw.r,
                                       work.scalars, work.control, fw.x, s.w, s.h, stream)
-    mg_vcycle(s.levels, work.levels, 0, stream)
+    mg_vcycle(&s.mg, s.levels[:], work.levels, 0, stream)
     gpumg.dot_device(fw.b, fw.x, work.scalars, 4, s.w, s.h, stream)
     gpumg.conjugate_gradient_update_p(work.direction, fw.x, work.scalars, work.control, s.w, s.h, stream)
     gpumg.dot_device(fw.b, fw.b, work.scalars, 1, s.w, s.h, stream)
@@ -158,25 +161,28 @@ level_init :: proc(s: ^stencil.Stencil, work: ^Jacobi, i: int) {
 
 smooth :: proc(s: ^stencil.Stencil, work: ^Jacobi, i: int, sweeps: int, omega: f32, stream: rawptr = nil) {
     l := s.levels[i]
-    gpumg.smooth(l.coef, l.inv_diag, work.levels[i].x, work.levels[i].b, work.levels[i].r, l.w, l.h, omega, sweeps, stream)
+    w, h := s.mg.levels[i].w, s.mg.levels[i].h
+    gpumg.smooth(l.coef, l.inv_diag, work.levels[i].x, work.levels[i].b, work.levels[i].r, w, h, omega, sweeps, stream)
 }
 
 zero :: proc(s: ^stencil.Stencil, work: ^Jacobi, i: int, stream: rawptr = nil) {
-    l := s.levels[i]
-    gpumg.fill(work.levels[i].x, 0, l.w, l.h, stream)
+    w, h := s.mg.levels[i].w, s.mg.levels[i].h
+    gpumg.fill(work.levels[i].x, 0, w, h, stream)
 }
 
 restrict :: proc(s: ^stencil.Stencil, work: ^Jacobi, fi, ci: int, stream: rawptr = nil) {
-    fw := s.levels[fi]; cw := s.levels[ci]
-    gpumg.restrict(work.levels[fi].r, work.levels[ci].b, work.levels[ci].x, fw.w, fw.h, cw.w, cw.h, stream)
+    fw_w, fw_h := s.mg.levels[fi].w, s.mg.levels[fi].h
+    cw_w, cw_h := s.mg.levels[ci].w, s.mg.levels[ci].h
+    gpumg.restrict(work.levels[fi].r, work.levels[ci].b, work.levels[ci].x, fw_w, fw_h, cw_w, cw_h, stream)
 }
 
 prolong_add :: proc(s: ^stencil.Stencil, work: ^Jacobi, fi, ci: int, stream: rawptr = nil) {
-    fw := s.levels[fi]; cw := s.levels[ci]
-    gpumg.prolong(work.levels[ci].x, fw.active, work.levels[fi].x, fw.w, fw.h, cw.w, cw.h, stream)
+    fw_w, fw_h := s.mg.levels[fi].w, s.mg.levels[fi].h
+    cw_w, cw_h := s.mg.levels[ci].w, s.mg.levels[ci].h
+    gpumg.prolong(work.levels[ci].x, s.levels[fi].active, work.levels[fi].x, fw_w, fw_h, cw_w, cw_h, stream)
 }
 
 vcycle :: proc(s: ^stencil.Stencil, work: ^Jacobi, index: int, stream: rawptr = nil) {
-    mg_vcycle(s.levels, work.levels, index, stream)
+    mg_vcycle(&s.mg, s.levels[:], work.levels, index, stream)
 }
 
