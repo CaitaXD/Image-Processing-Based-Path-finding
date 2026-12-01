@@ -92,6 +92,6 @@ central_diff :: proc(f: ^FlowField, u: ^cv.Mat(f32), dx, dy: int, out: ^cv.Mat(f
 
 @(private)
 prepare :: proc(f: ^FlowField) {
-    cv.threshold(&f.navmap, &f.tmp, 0.5, 1, .BINARY_INV)
+    cv.threshold(&f.navmap, &f.tmp, 0, 1, .BINARY_INV)
     cv.convert_to(&f.tmp, &f.wall_mask, cv.mat_type_of(u8), 1)
 }

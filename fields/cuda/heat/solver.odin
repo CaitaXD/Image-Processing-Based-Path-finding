@@ -2,7 +2,6 @@ package heat_cuda
 
 import "base:runtime"
 import "core:math"
-import "procimg:maps"
 import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
 import mg "procimg:stencil/cuda"
@@ -85,7 +84,7 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     cuda.gpu_mat_download(s.coverage, &coverage_cpu)
     for i in 0..<w*h {
         s.inv_sqrt_cpu.data[i] = 0
-        if navmap_cpu.data[i] == maps.WALKABLE {
+        if navmap_cpu.data[i] > 0 {
             s.inv_sqrt_cpu.data[i] = 1 / math.sqrt(coverage_cpu.data[i])
         }
     }

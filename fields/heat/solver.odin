@@ -2,7 +2,6 @@ package heat
 
 import "base:runtime"
 import "core:math"
-import "procimg:maps"
 import "procimg:multigrid"
 import "procimg:jacobi"
 import stencil "procimg:stencil"
@@ -61,7 +60,7 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     cv.realloc(&s.inv_sqrt, h, w, allocator)
     for i in 0..<w * h {
         s.inv_sqrt.data[i] = 0
-        if s.navmap.data[i] == maps.WALKABLE {
+        if s.navmap.data[i] > 0 {
             s.inv_sqrt.data[i] = 1 / math.sqrt(s.coverage.data[i])
         }
     }
