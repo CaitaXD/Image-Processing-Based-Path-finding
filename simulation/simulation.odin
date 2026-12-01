@@ -336,7 +336,10 @@ map_texture_update :: proc(s: ^Simulation) {
         
         for y in 0..<s.dims[1] {
             for x in 0..<s.dims[0] {
-                pixels[x + y * s.dims[0]] = s.navmap.data[x + y * s.dims[0]] > 0 ? rl.WHITE : rl.BLACK
+                v := s.navmap.data[x + y * s.dims[0]]
+                g := u8(v * 255)
+                if v <= 0 { g = 0 }
+                pixels[x + y * s.dims[0]] = rl.Color{g, g, g, 255}
             }
         }
     }
