@@ -7,8 +7,22 @@ import "base:runtime"
 
 // Mutable PCG/V-cycle state, independent of the caller's RHS and solution.
 // Use a separate workspace for each concurrent solve.
+Config :: struct {
+    omega:         f32,
+    pre_sweeps:    int,
+    post_sweeps:   int,
+    coarse_sweeps: int,
+}
+
+DEFAULT_CONFIG :: Config{
+    omega         = 0.7,
+    pre_sweeps    = 2,
+    post_sweeps   = 2,
+    coarse_sweeps = 40,
+}
+
 Workspace :: struct {
-    levels: []stencil.MG_Work,
+    levels: []stencil.LevelWorkspace,
     direction, scalars, control, iteration: cuda.GpuMat,
     allocator: runtime.Allocator,
 }
@@ -16,7 +30,7 @@ Workspace :: struct {
 workspace_init :: proc(work: ^Workspace, s: ^stencil.Solver, allocator := context.allocator) {
     assert(work.levels == nil && len(s.levels) > 0)
     work.allocator = allocator
-    work.levels = make([]stencil.MG_Work, len(s.levels), allocator)
+    work.levels = make([]stencil.LevelWorkspace, len(s.levels), allocator)
     for l, i in s.levels {
         work.levels[i] = {
             x = cuda.gpu_mat_new(i32(l.h), i32(l.w), 5),
@@ -46,12 +60,12 @@ workspace_destroy :: proc(work: ^Workspace) {
 }
 
 @(private)
-mg_smooth :: proc(f: ^stencil.MG_Level, w: stencil.MG_Work, sweeps: int, stream: rawptr) {
+mg_smooth :: proc(f: ^stencil.Kernel, w: stencil.LevelWorkspace, sweeps: int, stream: rawptr) {
     gpumg.smooth(f.coef, f.inv_diag, w.x, w.b, w.r, f.w, f.h, stencil.MG_OMEGA, sweeps, stream)
 }
 
 @(private)
-mg_vcycle :: proc(levels: []stencil.MG_Level, work: []stencil.MG_Work, l: int, stream: rawptr) {
+mg_vcycle :: proc(levels: []stencil.Kernel, work: []stencil.LevelWorkspace, l: int, stream: rawptr) {
     f := &levels[l]
     fw := work[l]
     if l == len(levels) - 1 {
@@ -131,3 +145,33 @@ capture_iterations :: proc(s: ^stencil.Solver, work: ^Workspace, x: cuda.GpuMat,
 graph_status :: proc(work: ^Workspace) -> (iterations: i32, converged: bool) {
     return gpumg.read_int(work.iteration), gpumg.read_int(work.control) != 0
 }
+
+// level_init is a no-op on CUDA: inv_diag is computed during upload.
+level_init :: proc(s: ^stencil.Solver, work: ^Workspace, i: int) {
+    _ = s; _ = work; _ = i
+}
+
+smooth :: proc(s: ^stencil.Solver, work: ^Workspace, i: int, sweeps: int, omega: f32, stream: rawptr = nil) {
+    l := s.levels[i]
+    gpumg.smooth(l.coef, l.inv_diag, work.levels[i].x, work.levels[i].b, work.levels[i].r, l.w, l.h, omega, sweeps, stream)
+}
+
+zero :: proc(s: ^stencil.Solver, work: ^Workspace, i: int, stream: rawptr = nil) {
+    l := s.levels[i]
+    gpumg.fill(work.levels[i].x, 0, l.w, l.h, stream)
+}
+
+restrict :: proc(s: ^stencil.Solver, work: ^Workspace, fi, ci: int, stream: rawptr = nil) {
+    fw := s.levels[fi]; cw := s.levels[ci]
+    gpumg.restrict(work.levels[fi].r, work.levels[ci].b, work.levels[ci].x, fw.w, fw.h, cw.w, cw.h, stream)
+}
+
+prolong_add :: proc(s: ^stencil.Solver, work: ^Workspace, fi, ci: int, stream: rawptr = nil) {
+    fw := s.levels[fi]; cw := s.levels[ci]
+    gpumg.prolong(work.levels[ci].x, fw.active, work.levels[fi].x, fw.w, fw.h, cw.w, cw.h, stream)
+}
+
+vcycle :: proc(s: ^stencil.Solver, work: ^Workspace, index: int, stream: rawptr = nil) {
+    mg_vcycle(s.levels, work.levels, index, stream)
+}
+

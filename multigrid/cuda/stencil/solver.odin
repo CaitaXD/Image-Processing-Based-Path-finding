@@ -10,7 +10,7 @@ import cpush "procimg:multigrid/stencil"
 Solver :: struct {
     w, h: int,
     mg: cpmg.Multigrid,
-    levels: []MG_Level,
+    levels: []Kernel,
     allocator: runtime.Allocator,
 }
 
@@ -34,7 +34,7 @@ init :: proc(s: ^Solver, fine: ^cpush.Kernel, w, h: int, allocator := context.al
     copy(cpu_levels[0].active.data[:w*h], fine.active.data[:w*h])
     cpush.build_coarse_levels(&s.mg, cpu_levels[:])
 
-    s.levels = make([]MG_Level, count, allocator)
+    s.levels = make([]Kernel, count, allocator)
     for i in 0..<count {
         mg_upload_level(&s.levels[i], &cpu_levels[i], s.mg.levels[i].w, s.mg.levels[i].h)
     }
