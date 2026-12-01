@@ -8,7 +8,6 @@ import cpush "procimg:multigrid/stencil"
 
 // The uploaded operator is read-only during solves and can be shared by workspaces.
 Stencil :: struct {
-    w, h: int,
     mg: cpmg.Multigrid,
     levels: [dynamic]Kernel,
     allocator: runtime.Allocator,
@@ -18,7 +17,6 @@ Stencil :: struct {
 // coefficient matrices are retained. The input may be released on return.
 init :: proc(s: ^Stencil, fine: ^cpush.Kernel, w, h: int, allocator := context.allocator) {
     assert(s.levels == nil && w > 0 && h > 0)
-    s.w, s.h = w, h
     s.allocator = allocator
     cpmg.init(&s.mg, w, h, MG_COARSEST, allocator)
     count := len(s.mg.levels)
