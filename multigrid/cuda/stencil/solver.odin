@@ -1,8 +1,10 @@
 package multigrid_stencil_cuda
 
 import cuda "procimg:odin-opencv/cuda"
+import cv "procimg:odin-opencv"
 import "base:runtime"
 import cpmg "procimg:multigrid"
+import cpush "procimg:multigrid/stencil"
 
 // The uploaded operator is read-only during solves and can be shared by workspaces.
 Solver :: struct {
@@ -14,24 +16,35 @@ Solver :: struct {
 
 // Build and upload a hierarchy from one caller-defined fine operator. No host
 // coefficient matrices are retained. The input may be released on return.
-init :: proc(s: ^Solver, fine: ^MG_Level_CPU, allocator := context.allocator) {
-    assert(s.levels == nil && fine.w > 0 && fine.h > 0)
-    s.w, s.h = fine.w, fine.h
+init :: proc(s: ^Solver, fine: ^cpush.Kernel, w, h: int, allocator := context.allocator) {
+    assert(s.levels == nil && w > 0 && h > 0)
+    s.w, s.h = w, h
     s.allocator = allocator
-    cpmg.init(&s.mg, fine.w, fine.h, MG_COARSEST, allocator)
+    cpmg.init(&s.mg, w, h, MG_COARSEST, allocator)
     count := len(s.mg.levels)
-    s.levels = make([]MG_Level, count, allocator)
-    prev := fine^
-    for i in 0..<count {
-        mg_upload_level(&s.levels[i], &prev)
-        if i == count - 1 do break
-        next: MG_Level_CPU
-        mg_level_cpu_ensure(&next, (prev.w + 1) / 2, (prev.h + 1) / 2, allocator)
-        mg_coarsen(&prev, &next)
-        if i > 0 do mg_level_cpu_destroy(&prev)
-        prev = next
+
+    // Build the full CPU-side hierarchy from the fine operator, mirroring CPU.
+    cpu_levels: [dynamic]cpush.Kernel
+
+    cpush.ensure(&cpu_levels, &s.mg, allocator)
+    // copy fine into level 0
+    for k in 0..<9 {
+        copy(cpu_levels[0].coef[k].data[:w*h], fine.coef[k].data[:w*h])
     }
-    if count > 1 do mg_level_cpu_destroy(&prev)
+    copy(cpu_levels[0].active.data[:w*h], fine.active.data[:w*h])
+    cpush.build_coarse_levels(&s.mg, cpu_levels[:])
+
+    s.levels = make([]MG_Level, count, allocator)
+    for i in 0..<count {
+        mg_upload_level(&s.levels[i], &cpu_levels[i], s.mg.levels[i].w, s.mg.levels[i].h)
+    }
+
+    // cleanup cpu levels
+    for &k in cpu_levels {
+        for kk in 0..<9 { if k.coef[kk].data != nil do cv.mat_destroy(&k.coef[kk]) }
+        if k.active.data != nil do cv.mat_destroy(&k.active)
+    }
+    delete(cpu_levels)
 }
 
 // Destroy captured graphs and finish in-flight work before releasing either

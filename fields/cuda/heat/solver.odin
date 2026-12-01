@@ -6,11 +6,13 @@ import "procimg:maps"
 import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
 import mg "procimg:multigrid/cuda/stencil"
+import cpush "procimg:multigrid/stencil"
+import jacobi "procimg:multigrid/cuda/jacobi"
 import stencil "procimg:multigrid/stencil"
 
 HeatSolver :: struct {
     solver:       mg.Solver,
-    workspace:    mg.Workspace,
+    workspace:    jacobi.Workspace,
     w, h:         int,
 
     navmap:       cuda.GpuMat,
@@ -99,18 +101,21 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     s.inv_sqrt_safe = cuda.gpu_mat_new(i32(h), i32(w), 5)
     cuda.gpu_mat_upload(s.inv_sqrt_safe, &inv_safe_cpu)
 
-    fine: mg.MG_Level_CPU
-    mg.mg_level_cpu_ensure(&fine, w, h, allocator)
-    defer mg.mg_level_cpu_destroy(&fine)
+    fine: cpush.Kernel
+    cv.realloc(&fine.active, h, w, allocator)
+    for k in 0..<9 { cv.realloc(&fine.coef[k], h, w, allocator) }
     mg_fill_fine(s, &fine)
-    mg.init(&s.solver, &fine, allocator)
-    mg.workspace_init(&s.workspace, &s.solver, allocator)
+    mg.init(&s.solver, &fine, w, h, allocator)
+    // destroy fine (data copied inside init)
+    for k in 0..<9 { if fine.coef[k].data != nil do cv.mat_destroy(&fine.coef[k]) }
+    if fine.active.data != nil do cv.mat_destroy(&fine.active)
+    jacobi.workspace_init(&s.workspace, &s.solver, allocator)
 }
 
 // Any frame graph capturing these matrices must be destroyed first.
 destroy :: proc(s: ^HeatSolver) {
     if s.field.ptr == nil do return
-    mg.workspace_destroy(&s.workspace)
+    jacobi.workspace_destroy(&s.workspace)
     mg.destroy(&s.solver)
     mats := [?]cuda.GpuMat{s.navmap, s.field, s.coverage, s.inv_sqrt, s.inv_sqrt_safe,
                           s.diffuse_input, s.rhs, s.solution}
@@ -123,18 +128,10 @@ destroy :: proc(s: ^HeatSolver) {
 
 // heat-specific fine operator construction
 @(private)
-mg_fill_fine :: proc(s: ^HeatSolver, f: ^mg.MG_Level_CPU) {
-    w := f.w
-    h := f.h
-    stencil.build_fine(f.coef[:], &f.active, s.inv_sqrt_cpu.data[:w*h], s.kernel_cpu.data[:9], w, h)
-    for i in 0..<w * h {
-        inv := s.inv_sqrt_cpu.data[i]
-        if inv == 0 {
-            f.inv_diag.data[i] = 1
-        } else {
-            f.inv_diag.data[i] = 1 / f.coef[4].data[i]
-        }
-    }
+mg_fill_fine :: proc(s: ^HeatSolver, f: ^cpush.Kernel) {
+    w := s.w
+    h := s.h
+    cpush.build_fine(f.coef[:], &f.active, s.inv_sqrt_cpu.data[:w*h], s.kernel_cpu.data[:9], w, h)
 }
 
 solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) -> (s: HeatSolver, err: runtime.Allocator_Error) #optional_allocator_error {
@@ -246,7 +243,7 @@ solve_steady :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol
 
 solve_steady_gpu :: proc(s: ^HeatSolver, source: cuda.GpuMat, max_iter := 5000, tol := f32(1e-2)) -> int {
     transform_inputs(s, source, nil)
-    iters := mg.solve(&s.solver, &s.workspace, s.rhs, s.solution, max_iter, tol)
+    iters := jacobi.solve(&s.solver, &s.workspace, s.rhs, s.solution, max_iter, tol)
     capture_finalize(s, nil)
     return iters
 }
@@ -260,7 +257,7 @@ transform_inputs :: proc(s: ^HeatSolver, source: cuda.GpuMat, stream: rawptr) {
 
 capture_setup :: proc(s: ^HeatSolver, source: cuda.GpuMat, tol: f32, stream: rawptr) {
     transform_inputs(s, source, stream)
-    mg.prepare(&s.solver, &s.workspace, s.rhs, s.solution, tol, stream)
+    jacobi.prepare(&s.solver, &s.workspace, s.rhs, s.solution, tol, stream)
 }
 
 capture_finalize :: proc(s: ^HeatSolver, stream: rawptr) {
@@ -268,9 +265,9 @@ capture_finalize :: proc(s: ^HeatSolver, stream: rawptr) {
 }
 
 capture_iterations :: proc(s: ^HeatSolver, max_iter: int, tol: f32) -> rawptr {
-    return mg.capture_iterations(&s.solver, &s.workspace, s.solution, max_iter, tol)
+    return jacobi.capture_iterations(&s.solver, &s.workspace, s.solution, max_iter, tol)
 }
 
 graph_status :: proc(s: ^HeatSolver) -> (iterations: i32, converged: bool) {
-    return mg.graph_status(&s.workspace)
+    return jacobi.graph_status(&s.workspace)
 }
