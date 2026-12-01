@@ -1,0 +1,15 @@
+A: Titulo
+
+nome, matricula
+
+B: Ideia geral e motivacao
+
+C: Grafos computacionais demonstrando as operacoes
+
+D: Explicacao das operacoes
+
+E: Snapshots de um frame das simulacoes
+
+F: Benchmarks
+
+G: Conclusao

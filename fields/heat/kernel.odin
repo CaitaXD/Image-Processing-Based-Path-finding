@@ -1,6 +1,6 @@
 package heat
 
-import cv "../../odin-opencv"
+import cv "procimg:odin-opencv"
 
 kernel_init :: proc(k: ^cv.Mat(f32), rate, decay: f32, allocator := context.allocator) {
     cv.realloc(k, 3, 3, allocator)

@@ -508,6 +508,32 @@ __global__ void gpumg_conjugate_gradient_check_kernel(const float* scalars, int*
         control[0] = scalars[1] <= tol * tol * scalars[0] ? 1 : 0;
 }
 
+__global__ void gpumg_conjugate_gradient_init_kernel(float* x, int xstep,
+                                                     float* z, int zstep,
+                                                     const float* scalars, int* control,
+                                                     int* iteration, float tol, int w, int h) {
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    if (col >= w || row >= h) return;
+    float bnorm_sq = scalars[0];
+    bool zero_rhs = bnorm_sq == 0.0f;
+    if (zero_rhs) x[row * xstep + col] = 0.0f;
+    z[row * zstep + col] = 0.0f;
+    if (col == 0 && row == 0) {
+        control[0] = (zero_rhs || scalars[1] <= tol * tol * bnorm_sq) ? 1 : 0;
+        iteration[0] = 0;
+    }
+}
+
+extern "C" void gpumg_conjugate_gradient_init(float* x, int xstep, float* z, int zstep,
+                                               const float* scalars, int* control, int* iteration,
+                                               float tol, int w, int h, cudaStream_t stream) {
+    dim3 block(16, 16);
+    dim3 grid((w + block.x - 1) / block.x, (h + block.y - 1) / block.y);
+    gpumg_conjugate_gradient_init_kernel<<<grid, block, 0, stream>>>(
+        x, xstep, z, zstep, scalars, control, iteration, tol, w, h);
+}
+
 extern "C" void gpumg_conjugate_gradient_check(const float* scalars, int* control, float tol, cudaStream_t stream) {
     gpumg_conjugate_gradient_check_kernel<<<1, 1, 0, stream>>>(scalars, control, tol);
 }
@@ -650,11 +676,12 @@ __global__ void gpumg_conditional_check_kernel(const float* scalars,
     }
 }
 
-__global__ void gpumg_conditional_reset_kernel(cudaGraphConditionalHandle handle) {
-    if (threadIdx.x == 0 && blockIdx.x == 0) cudaGraphSetConditional(handle, 1);
+__global__ void gpumg_conditional_reset_kernel(cudaGraphConditionalHandle handle, const int* control) {
+    if (threadIdx.x == 0 && blockIdx.x == 0)
+        cudaGraphSetConditional(handle, (!control || !control[0]) ? 1 : 0);
 }
 
-extern "C" void* gpumg_conditional_create() {
+extern "C" void* gpumg_conditional_create(const int* control) {
     GPUMGConditionalGraph* g = new GPUMGConditionalGraph();
     g->graph = nullptr; g->exec = nullptr; g->body = nullptr;
     g->entry = nullptr; g->exit = nullptr;
@@ -677,7 +704,7 @@ extern "C" void* gpumg_conditional_create() {
     kernelParams.gridDim = dim3(1, 1, 1);
     kernelParams.blockDim = dim3(1, 1, 1);
     kernelParams.sharedMemBytes = 0;
-    void* args[] = { &g->handle };
+    void* args[] = { &g->handle, &control };
     kernelParams.kernelParams = args;
     cudaGraphNodeParams resetParams = {cudaGraphNodeTypeKernel};
     resetParams.kernel = kernelParams;

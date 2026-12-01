@@ -2,8 +2,11 @@ package heat
 
 import "base:runtime"
 import "core:math"
-import "../../maps"
-import cv "../../odin-opencv"
+import "procimg:maps"
+import "procimg:multigrid"
+import "procimg:multigrid/jacobi"
+import stencil "procimg:multigrid/stencil"
+import cv "procimg:odin-opencv"
 
 HeatSolver :: struct {
     navmap:   cv.Mat(f32),
@@ -15,10 +18,12 @@ HeatSolver :: struct {
     work_b:   cv.Mat(f32),
     work_c:   cv.Mat(f32),
     scratch:  [6]cv.Mat(f32),
-    mg:       [dynamic]MG_Level,
     keep:     f32,
     rate:     f32,
     decay:    f32,
+
+    mg:          multigrid.Multigrid(jacobi.Cycle(), stencil.Level, jacobi.Config),
+    mg_coarsest: int,
 }
 
 solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) {
@@ -60,7 +65,41 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
         cv.realloc(&s.scratch[i], h, w, allocator)
     }
 
-    mg_setup(s, allocator)
+    if s.mg_coarsest == 0 do s.mg_coarsest = 4
+    if s.mg.config == (jacobi.Config{}) do s.mg.config = jacobi.DEFAULT_CONFIG
+    fine := stencil.prepare_levels(&s.mg.levels, w, h, s.mg_coarsest, allocator)
+    fill_fine_stencil(s, fine)
+    stencil.build_coarse_levels(s.mg.levels[:])
+}
+
+@(private)
+fill_fine_stencil :: proc(s: ^HeatSolver, f: ^stencil.Level) {
+    w, h := f.w, f.h
+    for k in 0..<9 {
+        cv.fill(&f.coef[k], 0)
+    }
+    cv.fill(&f.active, 0)
+
+    for y in 0..<h {
+        for x in 0..<w {
+            i := x + y * w
+            inv := s.inv_sqrt.data[i]
+            if inv == 0 {
+                f.coef[4].data[i] = 1
+                continue
+            }
+            f.active.data[i] = 1
+            f.coef[4].data[i] = 1 - inv * inv * s.kernel.data[4]
+            for k in 0..<9 {
+                if k == 4 do continue
+                nx := x + k % 3 - 1
+                ny := y + k / 3 - 1
+                if nx < 0 || ny < 0 || nx >= w || ny >= h do continue
+                j := nx + ny * w
+                f.coef[k].data[i] = -inv * s.kernel.data[k] * s.inv_sqrt.data[j]
+            }
+        }
+    }
 }
 
 solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) -> (s: HeatSolver, err: runtime.Allocator_Error) #optional_allocator_error {

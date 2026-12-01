@@ -3,7 +3,7 @@ package simulation
 import "core:fmt"
 import "core:os"
 import "core:testing"
-import cv "../odin-opencv"
+import cv "procimg:odin-opencv"
 
 @(test)
 stage_dump_writes_pngs :: proc(t: ^testing.T) {

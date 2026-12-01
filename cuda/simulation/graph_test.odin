@@ -3,9 +3,9 @@ package simulation_cuda
 import "base:runtime"
 import "core:math"
 import "core:testing"
-import cv "../odin-opencv"
-import cuda "../odin-opencv/cuda"
-import gpumg "../fields/cuda/gpumg"
+import cv "procimg:odin-opencv"
+import cuda "procimg:odin-opencv/cuda"
+import heat_cuda "procimg:fields/cuda/heat"
 
 unit_mass :: proc(units: cv.Mat(f32)) -> f64 {
     mass := f64(0)
@@ -22,8 +22,12 @@ routing_advances_units :: proc(t: ^testing.T) {
     context.allocator = context.temp_allocator
     s: Simulation
     pipeline_headless_fill(&s, SEED, 100)
+    defer {
+        pipeline_graph_destroy(&s)
+        heat_cuda.solver_destroy(&s.heat)
+    }
     s.movement = .HEAT
-    assert(s.heat.mg_graph != nil, "heat must use the parent frame graph")
+    assert(s.pipe.frame_graph != nil, "heat must use the parent frame graph")
 
     before: cv.Mat(f32)
     after: cv.Mat(f32)
@@ -81,12 +85,12 @@ routing_advances_units :: proc(t: ^testing.T) {
     }
 
     assert(s.frame == 4, "the parent graph must advance the simulation frame")
-    iterations := gpumg.read_int(s.heat.iteration)
-    assert(iterations > 0, "the conditional heat graph must execute")
+    iterations, converged := heat_cuda.graph_status(&s.heat)
+    assert(iterations > 0 || converged, "the heat graph must solve or accept an already converged field")
     assert(iterations <= HEAT_STEADY_MAX_ITER, "conditional heat must respect its iteration cap")
 
     rebuild(&s)
-    assert(s.heat.mg_graph != nil, "rebuild must recapture the parent frame graph")
+    assert(s.pipe.frame_graph != nil, "rebuild must recapture the parent frame graph")
     pipeline_step(&s)
     cuda.gpu_mat_download(s.units, &after)
     assert(math.abs(unit_mass(after) - initial_mass) < 1e-4, "routing after rebuild must conserve mass")

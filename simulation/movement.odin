@@ -1,9 +1,9 @@
 package simulation
 
-import heat "../fields/heat"
-import bfs "../fields/bfs"
-import "../maps"
-import cv "../odin-opencv"
+import heat "procimg:fields/heat"
+import bfs "procimg:fields/bfs"
+import "procimg:maps"
+import cv "procimg:odin-opencv"
 
 Movement :: enum {
 	HEAT,

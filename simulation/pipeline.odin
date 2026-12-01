@@ -1,10 +1,10 @@
 package simulation
 
-import cv "../odin-opencv"
+import cv "procimg:odin-opencv"
 import "core:math"
-import "../fields/heat"
-import "../maps"
-import "../nav"
+import "procimg:fields/heat"
+import "procimg:maps"
+import "procimg:nav"
 
 Pipeline :: struct {
 	board:      cv.Mat(u8),

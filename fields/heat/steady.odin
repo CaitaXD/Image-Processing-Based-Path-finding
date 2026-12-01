@@ -1,7 +1,8 @@
 package heat
 
 import "core:math"
-import cv "../../odin-opencv"
+import stencil "procimg:multigrid/stencil"
+import cv "procimg:odin-opencv"
 
 solve_steady :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol := f32(1e-2)) -> int {
     assert(source.rows == s.field.rows && source.cols == s.field.cols)
@@ -35,7 +36,7 @@ solve_steady :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol
     apply_op(s, &s.scratch[1], &s.scratch[5])
     copy(r, b)
     vec_axpy(s, &s.scratch[2], -1, &s.scratch[5])
-    mg_precondition(s.mg[:], r, z)
+    stencil.precondition(&s.mg, r, z)
     copy(p, z)
     rz := vec_dot(s, &s.scratch[2], &s.scratch[3])
 
@@ -51,7 +52,7 @@ solve_steady :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol
         vec_axpy(s, &s.scratch[1], alpha, &s.scratch[4])
         vec_axpy(s, &s.scratch[2], -alpha, &s.scratch[5])
 
-        mg_precondition(s.mg[:], r, z)
+        stencil.precondition(&s.mg, r, z)
         rz_next := vec_dot(s, &s.scratch[2], &s.scratch[3])
         beta := rz_next / rz
         vec_scale_add(s, &s.scratch[4], beta, &s.scratch[3])

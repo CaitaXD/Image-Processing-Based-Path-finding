@@ -3,9 +3,9 @@ package nav
 import "base:runtime"
 import "core:math"
 import "core:testing"
-import "../fields/heat"
-import "../maps"
-import cv "../odin-opencv"
+import "procimg:fields/heat"
+import "procimg:maps"
+import cv "procimg:odin-opencv"
 
 @(private)
 make_walls :: proc(w, h: int) -> cv.Mat(f32) {

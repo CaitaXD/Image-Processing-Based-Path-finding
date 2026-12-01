@@ -3,8 +3,8 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strconv"
-import sim "../simulation"
-import sim_cuda "../simulation_cuda"
+import sim "procimg:simulation"
+import sim_cuda "procimg:cuda/simulation"
 
 MOVEMENT :: #config(BENCH_MOVEMENT, "heat")
 

@@ -1,8 +1,8 @@
 package simulation_cuda
 
-import cv "../odin-opencv"
-import cuda "../odin-opencv/cuda"
-import tropical "../fields/cuda/tropical"
+import cv "procimg:odin-opencv"
+import cuda "procimg:odin-opencv/cuda"
+import tropical "procimg:fields/cuda/tropical"
 
 Movement :: enum {
 	HEAT,

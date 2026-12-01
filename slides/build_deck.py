@@ -234,7 +234,7 @@ s = new_slide("Um quadro = operações de imagem em CPU ou GPU")
 flow_boxes(s, [
     ["Board", "imagem de rótulos"],
     ["1  Limiar", "máscaras"],
-    ["2  Calor", "filtro + CG"],
+    ["2  Calor", "filtro + gradiente conjugado"],
     ["3  Campo vetorial", "gradiente"],
     ["4  Roteamento", "claim / scatter"],
     ["5  Atualização", "imagem das unidades"],
@@ -293,10 +293,10 @@ stage_slide("Op 1: como ficam as máscaras", [
 explain("Op 2: difusão de calor", [
     "Em vez de aquecer por milhares de passos, a simulação resolve o estado "
     "estacionário do sistema de difusão",
-    "CG + multigrid: A x = b, onde A combina o kernel 3 x 3 com a máscara de "
+    "gradiente conjugado + multigrid: A x = b, onde A combina o kernel 3 x 3 com a máscara de "
     "cobertura e a raiz quadrada da normalização",
     "Taxa 0,8; decaimento 2e-4; até 10 iterações por quadro; tolerância 0,1",
-    "CPU: filter2D + CG em cv::Mat. CUDA: filter, multiplicações, reduções e "
+    "CPU: filter2D + gradiente conjugado em cv::Mat. CUDA: filter, multiplicações, reduções e "
     "o V-cycle do multigrid em GpuMat",
     "Resultado: o campo CUDA é numericamente igual ao CPU nos casos comparados",
 ], img=real("heat_t0"),
@@ -388,7 +388,7 @@ s = new_slide("Versão CUDA: onde cada etapa roda")
 table(s, [
     ["Etapa", "CPU", "CUDA"],
     ["Entrada", "cv::Mat de rótulos e máscaras", "upload uma vez no rebuild"],
-    ["Calor", "filter2D + CG + multigrid", "gpumg + V-cycle nativo CUDA"],
+    ["Calor", "filter2D + gradiente conjugado + multigrid", "gpumg + V-cycle nativo CUDA"],
     ["Campo vetorial", "shift_copy, magnitude, merge", "warpAffine + magnitude + merge GPU"],
     ["Objetivo", "campo trigonométrico por célula", "kernel CUDA goal_flow"],
     ["BFS", "busca multi-fonte em CPU", "não implementado"],
@@ -411,7 +411,7 @@ text(s, 0.6, 1.45, 12.1, 5.6, [
     "Suavização e residual: um kernel por sweep, sem warpAffine nem remap",
     "Restrição e prolongamento: kernels diretos por coordenadas",
     "Nível grosso: 40 sweeps dentro de um único bloco com memória compartilhada",
-    "CG usa o mesmo operador fundido; axpy, scale_add e dot também são nativos",
+    "gradiente conjugado usa o mesmo operador fundido; axpy, scale_add e dot também são nativos",
     "Correção: campo GPU difere do CPU por menos de 6e-4 nos testes",
 ], size=16, bullets=True)
 

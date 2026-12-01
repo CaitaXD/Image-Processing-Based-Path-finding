@@ -1,9 +1,9 @@
 package nav
 
 import "base:runtime"
-import "../fields/heat"
-import "../maps"
-import cv "../odin-opencv"
+import "procimg:fields/heat"
+import "procimg:maps"
+import cv "procimg:odin-opencv"
 
 FlowField :: struct {
     navmap:    cv.Mat(f32),

@@ -1,10 +1,10 @@
 package simulation
 
 import "core:math"
-import "../fields/heat"
-import "../maps"
-import "../nav"
-import cv "../odin-opencv"
+import "procimg:fields/heat"
+import "procimg:maps"
+import "procimg:nav"
+import cv "procimg:odin-opencv"
 import rl "vendor:raylib"
 
 W :: #config(SIM_W, 400)

@@ -56,7 +56,7 @@ for config in "${CONFIGS[@]}"; do
   mkdir -p "$GRID_OUT"
 
   for m in "${MODES[@]}"; do
-    odin build bench -o:speed -define:BENCH_MOVEMENT="$m" "${GRID_DEFINES[@]}" -out:"$GRID_OUT/bench_$m"
+    ./build.sh build bench -o:speed -define:BENCH_MOVEMENT="$m" "${GRID_DEFINES[@]}" -out:"$GRID_OUT/bench_$m"
   done
 
   for n in $UNIT_COUNTS; do

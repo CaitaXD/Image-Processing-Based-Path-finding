@@ -1,15 +1,10 @@
 package main
 
 import "core:fmt"
-import "core:math"
 import "core:os"
-import cv "odin-opencv"
-import sim "simulation"
+import cuda_runner "procimg:cuda"
+import sim "procimg:simulation"
 import rl "vendor:raylib"
-
-WINDOW_SCALE :: 3
-ZOOM_MAX     :: 64.0
-ZOOM_STEP    :: 1.2
 
 main :: proc() {
     rl.InitWindow(800, 600, "Caverns")
@@ -50,15 +45,8 @@ main :: proc() {
     }
 
     if cuda {
-        run_cuda(movement, image_path)
+        cuda_runner.run(movement, image_path)
     } else {
         run_cpu(movement, image_path)
     }
-}
-
-zoom_at :: proc(camera: ^rl.Camera2D, screen: rl.Vector2, factor, min_zoom, max_zoom: f32) {
-    before := rl.GetScreenToWorld2D(screen, camera^)
-    camera.zoom = clamp(camera.zoom * factor, min_zoom, max_zoom)
-    after := rl.GetScreenToWorld2D(screen, camera^)
-    camera.target += before - after
 }

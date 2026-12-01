@@ -1,7 +1,7 @@
 package nav_cuda
 
-import cv "../../../odin-opencv"
-import cuda "../../../odin-opencv/cuda"
+import cv "procimg:odin-opencv"
+import cuda "procimg:odin-opencv/cuda"
 
 FlowField :: struct {
     navmap: cuda.GpuMat,

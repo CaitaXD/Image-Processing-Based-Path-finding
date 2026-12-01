@@ -1,6 +1,6 @@
 package gpumg
 
-import cuda "../../../odin-opencv/cuda"
+import cuda "procimg:odin-opencv/cuda"
 
 foreign import lib "libgpumg.a"
 
@@ -57,6 +57,10 @@ foreign lib {
     @(link_name = "gpumg_conjugate_gradient_check")
     _conjugate_gradient_check :: proc(scalars, control: rawptr, tol: f32,
                                       stream: rawptr) ---
+    @(link_name = "gpumg_conjugate_gradient_init")
+    _conjugate_gradient_init :: proc(x: rawptr, xstep: i32, z: rawptr, zstep: i32,
+                                     scalars, control, iteration: rawptr, tol: f32,
+                                     w, h: i32, stream: rawptr) ---
     @(link_name = "gpumg_read_float")
     _read_float :: proc(values: rawptr, offset: i32) -> f32 ---
     @(link_name = "gpumg_read_int")
@@ -86,7 +90,7 @@ foreign lib {
     @(link_name = "gpumg_graph_destroy")
     _graph_destroy :: proc(exec, graph: rawptr) ---
     @(link_name = "gpumg_conditional_create")
-    _conditional_create :: proc() -> rawptr ---
+    _conditional_create :: proc(control: rawptr) -> rawptr ---
     @(link_name = "gpumg_conditional_capture_begin")
     _conditional_capture_begin :: proc(obj: rawptr) -> rawptr ---
     @(link_name = "gpumg_conditional_capture_end")
@@ -226,6 +230,14 @@ conjugate_gradient_check :: proc(scalars, control: cuda.GpuMat, tol: f32,
                               cuda.gpu_mat_data(control), tol, stream)
 }
 
+conjugate_gradient_init :: proc(x, z, scalars, control, iteration: cuda.GpuMat,
+                                tol: f32, w, h: int, stream: rawptr) {
+    _conjugate_gradient_init(cuda.gpu_mat_data(x), cuda.gpu_mat_step(x) / 4,
+                             cuda.gpu_mat_data(z), cuda.gpu_mat_step(z) / 4,
+                             cuda.gpu_mat_data(scalars), cuda.gpu_mat_data(control),
+                             cuda.gpu_mat_data(iteration), tol, i32(w), i32(h), stream)
+}
+
 read_float :: proc(values: cuda.GpuMat, offset: int) -> f32 {
     return _read_float(cuda.gpu_mat_data(values), i32(offset))
 }
@@ -260,7 +272,9 @@ graph_instantiate :: proc(graph: rawptr) -> rawptr { return _graph_instantiate(g
 graph_launch :: proc(exec: rawptr) { _graph_launch(exec) }
 graph_destroy :: proc(exec, graph: rawptr) { _graph_destroy(exec, graph) }
 
-conditional_create :: proc() -> rawptr { return _conditional_create() }
+conditional_create :: proc(control: cuda.GpuMat = {}) -> rawptr {
+    return _conditional_create(cuda.gpu_mat_data(control) if control.ptr != nil else nil)
+}
 conditional_capture_begin :: proc(obj: rawptr) -> rawptr { return _conditional_capture_begin(obj) }
 conditional_capture_end :: proc(obj, stream: rawptr) { _conditional_capture_end(obj, stream) }
 conditional_check :: proc(scalars, iteration, control: cuda.GpuMat, max_iter: int, tol: f32,

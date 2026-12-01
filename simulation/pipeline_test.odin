@@ -4,10 +4,10 @@ import "base:runtime"
 import "core:math"
 import "core:testing"
 import "core:fmt"
-import "../fields/heat"
-import "../maps"
-import "../nav"
-import cv "../odin-opencv"
+import "procimg:fields/heat"
+import "procimg:maps"
+import "procimg:nav"
+import cv "procimg:odin-opencv"
 
 @(private)
 pipeline_headless :: proc(seed: u64) -> (s: Simulation) {

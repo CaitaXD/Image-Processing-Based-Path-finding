@@ -3,10 +3,10 @@ package nav_cuda
 import "base:runtime"
 import "core:math"
 import "core:testing"
-import cv "../../../odin-opencv"
-import cuda "../../../odin-opencv/cuda"
-import "../../../maps"
-import nav "../../../nav"
+import cv "procimg:odin-opencv"
+import cuda "procimg:odin-opencv/cuda"
+import "procimg:maps"
+import nav "procimg:nav"
 
 @(test)
 native_flow_matches_cpu :: proc(t: ^testing.T) {

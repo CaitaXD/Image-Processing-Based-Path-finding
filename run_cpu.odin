@@ -2,9 +2,9 @@ package main
 
 import "core:fmt"
 import "core:math"
-import "core:os"
-import cv "odin-opencv"
-import sim "simulation"
+import cv "procimg:odin-opencv"
+import sim "procimg:simulation"
+import "procimg:ui"
 import rl "vendor:raylib"
 
 run_cpu :: proc(movement: sim.Movement, image_path: string) {
@@ -27,8 +27,8 @@ run_cpu :: proc(movement: sim.Movement, image_path: string) {
 
     running := true
     active_visualization := sim.Visualization.NONE
-    recorder: Recorder
-    defer record_stop(&recorder)
+    recorder: ui.Recorder
+    defer ui.record_stop(&recorder)
 
     camera := rl.Camera2D {
         target = {f32(dims[0]) / 2, f32(dims[1]) / 2},
@@ -58,17 +58,17 @@ run_cpu :: proc(movement: sim.Movement, image_path: string) {
 
         if rl.IsKeyPressed(.V) {
             if recorder.active {
-                record_stop(&recorder)
+                ui.record_stop(&recorder)
             } 
             else {
                 sim.reset(&s)
                 running = true
                 record_camera = rl.Camera2D {
                     target = {f32(dims[0]) / 2, f32(dims[1]) / 2},
-                    offset = {f32(RECORD_WIDTH) / 2, f32(RECORD_HEIGHT) / 2},
-                    zoom   = max(min(f32(RECORD_WIDTH) / f32(dims[0]), f32(RECORD_HEIGHT) / f32(dims[1])), 0.001),
+                    offset = {f32(ui.RECORD_WIDTH) / 2, f32(ui.RECORD_HEIGHT) / 2},
+                    zoom   = max(min(f32(ui.RECORD_WIDTH) / f32(dims[0]), f32(ui.RECORD_HEIGHT) / f32(dims[1])), 0.001),
                 }
-                _ = record_start(&recorder)
+                _ = ui.record_start(&recorder)
             }
         }
 
@@ -95,10 +95,10 @@ run_cpu :: proc(movement: sim.Movement, image_path: string) {
         min_zoom := max(min(screen[0] / f32(dims[0]), screen[1] / f32(dims[1])), 0.001)
 
         camera.offset = screen / 2
-        camera.zoom = clamp(camera.zoom, min_zoom, ZOOM_MAX)
+        camera.zoom = clamp(camera.zoom, min_zoom, ui.ZOOM_MAX)
 
         if wheel := rl.GetMouseWheelMove(); wheel != 0 {
-            zoom_at(&camera, rl.GetMousePosition(), math.pow(ZOOM_STEP, wheel), min_zoom, ZOOM_MAX)
+            ui.zoom_at(&camera, rl.GetMousePosition(), math.pow(ui.ZOOM_STEP, wheel), min_zoom, ui.ZOOM_MAX)
         }
 
         if rl.IsMouseButtonDown(.MIDDLE) || rl.IsMouseButtonDown(.RIGHT) {
@@ -112,7 +112,7 @@ run_cpu :: proc(movement: sim.Movement, image_path: string) {
         rl.ClearBackground({0x18, 0x18, 0x18, 255})
 
         if recorder.active {
-            record_capture(&recorder, draw_cpu, &s, record_camera)
+            ui.record_capture(&recorder, draw_cpu, &s, record_camera)
         }
 
         sim.draw(&s, active_visualization, camera)
@@ -121,7 +121,7 @@ run_cpu :: proc(movement: sim.Movement, image_path: string) {
         rl.DrawText("Wheel: zoom   RMB/MMB: pan   Space: step   P: run/pause   R: regenerate   V: record   0: none   1: heat   2: flow   drag-and-drop: load image", 10, 34, 16, rl.LIGHTGRAY)
 
         if recorder.active {
-            label := rl.TextFormat("REC all views %d/%d", recorder.frames, RECORD_SECONDS * sim.FPS)
+            label := rl.TextFormat("REC all views %d/%d", recorder.frames, ui.RECORD_SECONDS * sim.FPS)
             rl.DrawText(label, 10, 58, 16, rl.RED)
         }
 

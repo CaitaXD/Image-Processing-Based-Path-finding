@@ -1,12 +1,12 @@
 package simulation_cuda
 
 import "core:math"
-import heat_cuda "../fields/cuda/heat"
-import "../maps"
-import "../nav"
-import nav_cuda "../fields/cuda/nav"
-import cv "../odin-opencv"
-import cuda "../odin-opencv/cuda"
+import heat_cuda "procimg:fields/cuda/heat"
+import "procimg:maps"
+import "procimg:nav"
+import nav_cuda "procimg:fields/cuda/nav"
+import cv "procimg:odin-opencv"
+import cuda "procimg:odin-opencv/cuda"
 import rl "vendor:raylib"
 
 W :: #config(SIM_W, 400)
@@ -126,7 +126,6 @@ rebuild :: proc(s: ^Simulation) {
     s.rng_state = seed
     if s.movement != .GREEDY {
         heat_cuda.solve_steady_gpu(&s.heat, s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
-        heat_cuda.enable_graph(&s.heat, HEAT_STEADY_TOL, HEAT_STEADY_MAX_ITER)
         nav_cuda.flow_init(&s.flow, s.navmap)
         nav_cuda.update(&s.flow, s.heat.field)
     }

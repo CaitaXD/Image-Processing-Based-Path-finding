@@ -2,33 +2,29 @@ package heat_cuda
 
 import "base:runtime"
 import "core:math"
-import "../../../maps"
-import cv "../../../odin-opencv"
-import cuda "../../../odin-opencv/cuda"
-import gpumg "../gpumg"
-import mg "../multigrid_stencil"
+import "procimg:maps"
+import cv "procimg:odin-opencv"
+import cuda "procimg:odin-opencv/cuda"
+import mg "procimg:multigrid/cuda/stencil"
 
 HeatSolver :: struct {
-    using solver: mg.Solver,
+    solver:       mg.Solver,
+    workspace:    mg.Workspace,
+    w, h:         int,
 
     navmap:       cuda.GpuMat,
     field:        cuda.GpuMat,
     coverage:     cuda.GpuMat,
-    kernel:       cuda.GpuMat,
     inv_sqrt:     cuda.GpuMat,
     inv_sqrt_safe: cuda.GpuMat,
-    work_a:       cuda.GpuMat,
-    work_b:       cuda.GpuMat,
-    work_c:       cuda.GpuMat,
+    diffuse_input: cuda.GpuMat,
+    rhs, solution: cuda.GpuMat,
 
     inv_sqrt_cpu: cv.Mat(f32),
     kernel_cpu:   cv.Mat(f32),
     filter:       cuda.Filter,
 
-    keep:         f32,
-    rate:         f32,
     decay:        f32,
-    n:            int,
 }
 
 kernel_init :: proc(k: ^cv.Mat(f32), rate, decay: f32, allocator := context.allocator) {
@@ -48,43 +44,36 @@ kernel_init :: proc(k: ^cv.Mat(f32), rate, decay: f32, allocator := context.allo
 }
 
 solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) {
-    s.rate   = rate
-    s.decay  = decay
-    s.keep   = 1.0 - clamp(decay, 0.0, 1.0)
+    solver_destroy(s)
+    s.decay = decay
+    keep := 1.0 - clamp(decay, 0.0, 1.0)
 
     w := int(navmap.cols)
     h := int(navmap.rows)
-    s.n = w * h
+    s.w, s.h = w, h
 
     kernel_init(&s.kernel_cpu, rate, decay, allocator)
 
-    mg.solver_init(&s.solver, w, h, allocator)
-
-    navmap_cpu: cv.Mat(f32)
+    navmap_cpu := navmap
     coverage_cpu: cv.Mat(f32)
-    cv.realloc(&navmap_cpu, h, w, allocator)
     cv.realloc(&coverage_cpu, h, w, allocator)
+    defer cv.mat_destroy(&coverage_cpu)
     cv.realloc(&s.inv_sqrt_cpu, h, w, allocator)
-    copy(navmap_cpu.data[:w*h], navmap.data[:w*h])
 
-    if s.filter.ptr != nil {
-        cuda.gpu_filter_destroy(s.filter)
-    }
     s.filter = cuda.gpu_create_linear_filter(5, 5, &s.kernel_cpu, -1, -1, 0)
 
     s.navmap = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.field = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.coverage = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.inv_sqrt = cuda.gpu_mat_new(i32(h), i32(w), 5)
-    s.work_a = cuda.gpu_mat_new(i32(h), i32(w), 5)
-    s.work_b = cuda.gpu_mat_new(i32(h), i32(w), 5)
-    s.work_c = cuda.gpu_mat_new(i32(h), i32(w), 5)
+    s.diffuse_input = cuda.gpu_mat_new(i32(h), i32(w), 5)
+    s.rhs = cuda.gpu_mat_new(i32(h), i32(w), 5)
+    s.solution = cuda.gpu_mat_new(i32(h), i32(w), 5)
 
-    navmap_g := s.navmap
-    cuda.gpu_mat_upload(navmap_g, &navmap_cpu)
+    cuda.gpu_mat_upload(s.navmap, &navmap_cpu)
 
     cuda.gpu_filter_apply(s.filter, s.navmap, s.coverage)
-    cuda.gpu_mat_convertTo(&s.coverage, &s.coverage, 5, f64(1 / max(s.keep, f32(1e-6))), 0)
+    cuda.gpu_mat_convertTo(&s.coverage, &s.coverage, 5, f64(1 / max(keep, f32(1e-6))), 0)
 
     cuda.gpu_mat_threshold(&s.navmap, &s.field, 0, 1e-6, 1)
     cuda.gpu_mat_add(&s.coverage, &s.field, &s.coverage)
@@ -101,6 +90,7 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
 
     inv_safe_cpu: cv.Mat(f32)
     cv.realloc(&inv_safe_cpu, h, w, allocator)
+    defer cv.mat_destroy(&inv_safe_cpu)
     for i in 0..<w*h {
         inv_safe_cpu.data[i] = s.inv_sqrt_cpu.data[i]
         if inv_safe_cpu.data[i] == 0 do inv_safe_cpu.data[i] = 1
@@ -108,39 +98,30 @@ solver_init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, alloc
     s.inv_sqrt_safe = cuda.gpu_mat_new(i32(h), i32(w), 5)
     cuda.gpu_mat_upload(s.inv_sqrt_safe, &inv_safe_cpu)
 
-    cuda.gpu_mat_setTo(&s.field, 0)
+    fine: mg.MG_Level_CPU
+    mg.mg_level_cpu_ensure(&fine, w, h, allocator)
+    defer mg.mg_level_cpu_destroy(&fine)
+    mg_fill_fine(s, &fine)
+    mg.solver_init(&s.solver, &fine, allocator)
+    mg.workspace_init(&s.workspace, &s.solver, allocator)
+}
 
-    // Build MG levels (heat-specific fine operator + generic coarsening/upload)
-    cpu: [dynamic]mg.MG_Level_CPU
-    count := 0
-    cw := w
-    ch := h
-    for {
-        append(&cpu, mg.MG_Level_CPU{})
-        mg.mg_level_cpu_ensure(&cpu[count], cw, ch, allocator)
-        count += 1
-        if cw <= mg.MG_COARSEST && ch <= mg.MG_COARSEST {
-            break
-        }
-        cw = (cw + 1) / 2
-        ch = (ch + 1) / 2
-    }
-
-    mg_fill_fine(s, &cpu[0])
-    for i in 0..<count - 1 {
-        mg.mg_coarsen(&cpu[i], &cpu[i + 1])
-    }
-
-    mg.upload_levels(&s.solver, cpu[:])
-
-    // alias scratch[2]=mg[0].b, scratch[3]=mg[0].x
-    cuda.gpu_mat_destroy(s.mg[0].b)
-    s.mg[0].b = s.scratch[2]
-    cuda.gpu_mat_destroy(s.scratch[3])
-    s.scratch[3] = s.mg[0].x
+// Any frame graph capturing these matrices must be destroyed first.
+solver_destroy :: proc(s: ^HeatSolver) {
+    if s.field.ptr == nil do return
+    mg.workspace_destroy(&s.workspace)
+    mg.solver_destroy(&s.solver)
+    mats := [?]cuda.GpuMat{s.navmap, s.field, s.coverage, s.inv_sqrt, s.inv_sqrt_safe,
+                          s.diffuse_input, s.rhs, s.solution}
+    for m in mats do cuda.gpu_mat_destroy(m)
+    cuda.gpu_filter_destroy(s.filter)
+    cv.mat_destroy(&s.inv_sqrt_cpu)
+    cv.mat_destroy(&s.kernel_cpu)
+    s^ = {}
 }
 
 // heat-specific fine operator construction
+@(private)
 mg_fill_fine :: proc(s: ^HeatSolver, f: ^mg.MG_Level_CPU) {
     w := f.w
     h := f.h
@@ -177,8 +158,6 @@ mg_fill_fine :: proc(s: ^HeatSolver, f: ^mg.MG_Level_CPU) {
     }
 }
 
-enable_graph :: mg.enable_graph
-
 solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) -> (s: HeatSolver, err: runtime.Allocator_Error) #optional_allocator_error {
     solver_init(&s, navmap, rate, decay, allocator)
     return
@@ -194,8 +173,8 @@ step :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), substeps: int) {
     for _ in 0..<substeps {
         diffuse(s)
         if source != nil {
-            cuda.gpu_mat_upload(s.scratch[0], source)
-            cuda.gpu_mat_add(&s.field, &s.scratch[0], &s.field)
+            cuda.gpu_mat_upload(s.diffuse_input, source)
+            cuda.gpu_mat_add(&s.field, &s.diffuse_input, &s.field)
         }
     }
 }
@@ -237,6 +216,7 @@ seed_source :: proc(s: ^HeatSolver, source: cv.Mat(f32)) {
 
     field_cpu: cv.Mat(f32)
     cv.realloc(&field_cpu, s.h, s.w)
+    defer cv.mat_destroy(&field_cpu)
     n := s.w * s.h
     for i in 0..<n {
         inv := s.inv_sqrt_cpu.data[i]
@@ -252,8 +232,8 @@ seed_source :: proc(s: ^HeatSolver, source: cv.Mat(f32)) {
 
 @(private)
 diffuse :: proc(s: ^HeatSolver) {
-    cuda.gpu_mat_copyTo(&s.field, &s.work_a)
-    cuda.gpu_filter_apply(s.filter, s.work_a, s.field)
+    cuda.gpu_mat_copyTo(&s.field, &s.diffuse_input)
+    cuda.gpu_filter_apply(s.filter, s.diffuse_input, s.field)
     cuda.gpu_mat_divide(&s.field, &s.coverage, &s.field, 1)
     cuda.gpu_mat_multiply(&s.field, &s.navmap, &s.field, 1)
 }
@@ -281,34 +261,37 @@ splat :: proc(img: ^cv.Mat(f32), x, y: int, sigma: f32) {
 }
 
 solve_steady :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol := f32(1e-2)) -> int {
-    src := cuda.gpu_mat_new(i32(s.h), i32(s.w), 5)
-    cuda.gpu_mat_upload(src, source)
-    defer cuda.gpu_mat_destroy(src)
-    return solve_steady_gpu(s, src, max_iter, tol)
+    cuda.gpu_mat_upload(s.diffuse_input, source)
+    return solve_steady_gpu(s, s.diffuse_input, max_iter, tol)
 }
 
 solve_steady_gpu :: proc(s: ^HeatSolver, source: cuda.GpuMat, max_iter := 5000, tol := f32(1e-2)) -> int {
-    // transformed solve via generic solver
-    src := source
-    cuda.gpu_mat_divide(&src, &s.inv_sqrt_safe, &s.scratch[0], 1)
-    cuda.gpu_mat_divide(&s.field, &s.inv_sqrt_safe, &s.scratch[1], 1)
-    iters := mg.solve(&s.solver, s.scratch[0], s.scratch[1], max_iter, tol)
-    cuda.gpu_mat_multiply(&s.inv_sqrt, &s.scratch[1], &s.field, 1)
+    transform_inputs(s, source, nil)
+    iters := mg.solve(&s.solver, &s.workspace, s.rhs, s.solution, max_iter, tol)
+    capture_finalize(s, nil)
     return iters
 }
 
-capture_setup :: proc(s: ^HeatSolver, source: cuda.GpuMat, stream: rawptr) {
+@(private)
+transform_inputs :: proc(s: ^HeatSolver, source: cuda.GpuMat, stream: rawptr) {
     src := source
-    cuda.gpu_mat_divide(&src, &s.inv_sqrt_safe, &s.scratch[0], 1, stream)
-    cuda.gpu_mat_divide(&s.field, &s.inv_sqrt_safe, &s.scratch[1], 1, stream)
-    f := &s.mg[0]
-    gpumg.residual_dot(f.coef, s.scratch[1], s.scratch[0], s.scratch[2], s.scalars, 0, s.w, s.h, stream)
-    mg.mg_precondition_stream(&s.solver, s.mg[:], &s.scratch[2], &s.scratch[3], stream)
-    gpumg.copy_dot(s.scratch[3], s.scratch[4], s.scratch[2], s.scalars, 2, s.w, s.h, stream)
-    cuda.gpu_mat_setTo(&s.control, 0, stream)
-    cuda.gpu_mat_setTo(&s.iteration, 0, stream)
+    cuda.gpu_mat_divide(&src, &s.inv_sqrt_safe, &s.rhs, 1, stream)
+    cuda.gpu_mat_divide(&s.field, &s.inv_sqrt_safe, &s.solution, 1, stream)
+}
+
+capture_setup :: proc(s: ^HeatSolver, source: cuda.GpuMat, tol: f32, stream: rawptr) {
+    transform_inputs(s, source, stream)
+    mg.prepare(&s.solver, &s.workspace, s.rhs, s.solution, tol, stream)
 }
 
 capture_finalize :: proc(s: ^HeatSolver, stream: rawptr) {
-    cuda.gpu_mat_multiply(&s.inv_sqrt, &s.scratch[1], &s.field, 1, stream)
+    cuda.gpu_mat_multiply(&s.inv_sqrt, &s.solution, &s.field, 1, stream)
+}
+
+capture_iterations :: proc(s: ^HeatSolver, max_iter: int, tol: f32) -> rawptr {
+    return mg.capture_iterations(&s.solver, &s.workspace, s.solution, max_iter, tol)
+}
+
+graph_status :: proc(s: ^HeatSolver) -> (iterations: i32, converged: bool) {
+    return mg.graph_status(&s.workspace)
 }

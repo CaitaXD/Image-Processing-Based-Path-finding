@@ -1,12 +1,13 @@
-package main
+package ui
 
 import "core:fmt"
 import "core:os"
 import rl "vendor:raylib"
-import sim "simulation"
+import sim "procimg:simulation"
 
+WINDOW_SCALE   :: 3
 RECORD_SECONDS :: 10
-RECORD_WIDTH   ::  sim.W * WINDOW_SCALE
+RECORD_WIDTH   :: sim.W * WINDOW_SCALE
 RECORD_HEIGHT  :: sim.H * WINDOW_SCALE
 
 Recorder :: struct {

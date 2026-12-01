@@ -1,9 +1,9 @@
 package heat_cuda
 
 import rl "vendor:raylib"
-import "../../../maps"
-import cv "../../../odin-opencv"
-import cuda "../../../odin-opencv/cuda"
+import "procimg:maps"
+import cv "procimg:odin-opencv"
+import cuda "procimg:odin-opencv/cuda"
 
 update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver) {
     field_cpu: cv.Mat(f32)

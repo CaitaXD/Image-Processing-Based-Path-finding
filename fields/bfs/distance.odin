@@ -1,7 +1,7 @@
 package bfs
 
-import "../../maps"
-import cv "../../odin-opencv"
+import "procimg:maps"
+import cv "procimg:odin-opencv"
 
 distance :: proc(navmap: cv.Mat(f32), goal: cv.Mat(f32), dist, queue: []i32) {
 	w := int(navmap.cols)
@@ -46,4 +46,3 @@ distance :: proc(navmap: cv.Mat(f32), goal: cv.Mat(f32), dist, queue: []i32) {
 		}
 	}
 }
-

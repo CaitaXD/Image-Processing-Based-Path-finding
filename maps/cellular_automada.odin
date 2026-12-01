@@ -2,7 +2,7 @@ package maps
 
 import "base:runtime"
 import "core:math/rand"
-import cv "../odin-opencv"
+import cv "procimg:odin-opencv"
 
 OBSTACLE :: f32(0)
 WALKABLE :: f32(1)
