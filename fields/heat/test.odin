@@ -210,7 +210,7 @@ wall_is_an_inert_neighbour :: proc(t: ^testing.T) {
 
     for y in 0..<int(walls.rows) {
         for x in 0..<int(walls.cols) {
-            cv.at(&s.field, x, y)^ = cv.at(&walls, x, y)^ > 0 ? 1 : 0
+            cv.at(&s.field, x, y)^ = cv.at(&walls, x, y)^ == maps.WALKABLE ? 1 : 0
         }
     }
 
@@ -243,7 +243,7 @@ insulating_walls_leave_only_decay :: proc(t: ^testing.T) {
 
     walkable := 0
     for i in 0..<int(s.field.rows * s.field.cols) {
-        if s.navmap.data[i] > 0 {
+        if s.navmap.data[i] == maps.WALKABLE {
             s.field.data[i] = 1
             walkable += 1
         } else {

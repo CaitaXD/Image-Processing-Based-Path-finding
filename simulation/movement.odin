@@ -59,7 +59,7 @@ greedy_move :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
 			ny := y + dys[d]
 			if nx < 0 || ny < 0 || nx >= w || ny >= h do continue
 			j := nx + ny * w
-			if s.navmap.data[j] <= 0 || occupied[j] || reserved[j] || dist[j] < 0 do continue
+			if s.navmap.data[j] != maps.WALKABLE || occupied[j] || reserved[j] || dist[j] < 0 do continue
 			if best_d < 0 || dist[j] < best_d {
 				best = j
 				best_d = dist[j]
