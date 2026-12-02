@@ -1,5 +1,7 @@
 package jacobi
 
+import "base:intrinsics"
+import "core:simd"
 import stencil "procimg:stencil"
 import cv "procimg:odin-opencv"
 import "procimg:multigrid"
@@ -59,14 +61,28 @@ level_init :: proc(mg: ^multigrid.Multigrid, kernels: []stencil.Kernel, workspac
 smooth :: proc(mg: ^multigrid.Multigrid, kernels: []stencil.Kernel, workspaces: []Workspace, i: int, sweeps: int, omega: f32) {
     w, h := mg.levels[i].w, mg.levels[i].h
     n := w * h
+    ws := &workspaces[i]
     for _ in 0..<sweeps {
-        stencil.apply(&kernels[i], &workspaces[i].x, &workspaces[i].r)
-        cv.convert_to(&workspaces[i].r, &workspaces[i].r, cv.mat_type_of(f32), -1)
-        cv.add(&workspaces[i].b, &workspaces[i].r, &workspaces[i].r)
-        cv.mul(&workspaces[i].r, &workspaces[i].inv_diag, &workspaces[i].r)
-        cv.convert_to(&workspaces[i].r, &workspaces[i].r, cv.mat_type_of(f32), f64(omega))
-        cv.add(&workspaces[i].x, &workspaces[i].r, &workspaces[i].x)
-        _ = n
+        stencil.apply(&kernels[i], &ws.x, &ws.r)
+        relax(ws, n, omega)
+    }
+}
+
+@(private)
+relax :: proc(ws: ^Workspace, n: int, omega: f32) {
+    x, b, ax, inv_diag := ws.x.data, ws.b.data, ws.r.data, ws.inv_diag.data
+    weight := simd.f32x4{omega, omega, omega, omega}
+    j := 0
+    for ; j+4 <= n; j += 4 {
+        px := (^simd.f32x4)(&x[j])
+        v := intrinsics.unaligned_load(px)
+        rhs := intrinsics.unaligned_load((^simd.f32x4)(&b[j]))
+        applied := intrinsics.unaligned_load((^simd.f32x4)(&ax[j]))
+        d := intrinsics.unaligned_load((^simd.f32x4)(&inv_diag[j]))
+        intrinsics.unaligned_store(px, v + ((rhs - applied)*d)*weight)
+    }
+    for ; j < n; j += 1 {
+        x[j] += ((b[j] - ax[j])*inv_diag[j])*omega
     }
 }
 

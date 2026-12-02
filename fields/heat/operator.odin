@@ -1,18 +1,13 @@
 package heat
 
-import stencil "procimg:stencil"
 import cv "procimg:odin-opencv"
-
-@(private)
-apply :: proc(s: ^HeatSolver, vm, om: ^cv.Mat(f32)) {
-    stencil.apply(&s.stencil[0], vm, om)
-}
 
 normalize :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), b, v: []f32) {
     n := len(b)
     for i in 0..<n {
         inv := s.inv_sqrt.data[i]
         if inv == 0 {
+            b[i], v[i] = 0, 0
             continue
         }
         b[i] = source.data[i] / inv

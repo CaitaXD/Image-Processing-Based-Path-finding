@@ -80,6 +80,11 @@ diag_scale :: proc(k: ^Kernel, scale: []f32) {
 }
 
 apply :: proc(k: ^Kernel, x, out: ^cv.Mat(f32)) {
+    if k.used == {1, 3, 4, 5, 7} && x.data != out.data {
+        cv.realloc(out, int(x.rows), int(x.cols))
+        apply_cross(k, x, out)
+        return
+    }
     tmp: cv.Mat(f32)
     defer if tmp.data != nil do cv.mat_destroy(&tmp)
     cv.realloc(&tmp, int(x.rows), int(x.cols), context.allocator)

@@ -2,6 +2,7 @@ package simulation
 
 import "core:math"
 import "procimg:fields/heat"
+import heatmethod "procimg:fields/heatmethod"
 import "procimg:maps"
 import "procimg:nav"
 import cv "procimg:odin-opencv"
@@ -23,6 +24,7 @@ HEAT_STEADY_MAX_ITER :: 10
 HEAT_STEADY_TOL      :: f32(1e-1)
 HEAT_RATE            :: 0.8
 HEAT_DECAY           :: f32(1e-4)
+CAVERN_UNIT_SPACING  :: f32(0.35) // Preference for less crowded forward steps.
 GOAL_COUNT           :: 10
 SPAWN_FRACTION       :: 1.0
 GOAL_SAMPLES         :: 128
@@ -47,6 +49,8 @@ Simulation :: struct {
     generation:  u64,
     dims:        [2]int,
     heat:        heat.HeatSolver,
+    hm:          heatmethod.HeatMethodSolver,
+    heat_method_spacing: f32,
     movement:    Movement,
     last_heat_iterations: int,
     flow:        nav.FlowField,
@@ -98,8 +102,12 @@ reset :: proc(s: ^Simulation) {
 
 rebuild :: proc(s: ^Simulation) {
     seed := SEED + s.generation
-    if s.movement != .GREEDY {
+    if s.movement == .HEAT || s.movement == .TROPICAL {
         heat.init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    }
+    if s.movement == .HEAT_METHOD {
+        s.heat_method_spacing = s.map_gray == nil ? CAVERN_UNIT_SPACING : 0
+        heatmethod.init(&s.hm, s.navmap)
     }
     units_comb_filter(&s.units, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
     cv.realloc(&s.goal_dist, s.dims[1], s.dims[0])
@@ -120,10 +128,16 @@ rebuild :: proc(s: ^Simulation) {
     }
     s.rng_state = seed
     cv.realloc(&s.units_next, int(s.units.rows), int(s.units.cols))
-    if s.movement != .GREEDY {
+    switch s.movement {
+    case .HEAT, .TROPICAL:
         heat.solve(&s.heat, &s.goal)
         nav.flow_init(&s.flow, s.navmap)
         nav.update(&s.flow, s.heat.field)
+    case .HEAT_METHOD:
+        heatmethod.solve(&s.hm, &s.goal)
+        nav.flow_init(&s.flow, s.navmap)
+        nav.update(&s.flow, s.hm.field)
+    case .BFS, .GREEDY:
     }
     pipeline_setup(s)
 
@@ -159,6 +173,11 @@ load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
 regenerate :: proc(s: ^Simulation) {
     s.generation += 1
     reset(s)
+}
+
+set_movement :: proc(s: ^Simulation, m: Movement) {
+    s.movement = m
+    rebuild(s)
 }
 
 next_u64 :: proc(state: ^u64) -> u64 {
@@ -274,6 +293,11 @@ step :: proc(s: ^Simulation, dt: f32) {
 }
 
 update_heat :: proc(s: ^Simulation) {
+    if s.movement == .HEAT_METHOD {
+        view := heat.HeatSolver{navmap = s.navmap, field = s.hm.field}
+        heat.update_texture(s.heat_tex, &s.heat_img, &view)
+        return
+    }
     heat.update_texture(s.heat_tex, &s.heat_img, &s.heat)
 }
 
@@ -301,20 +325,27 @@ draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) 
 
     unit_size := max(1, UNIT_MARKER_PX / camera.zoom)
     goal_size := max(1, GOAL_MARKER_PX / camera.zoom)
-    draw_markers(s.units, unit_size, rl.RED)
-    
-    draw_markers(s.goal, goal_size, rl.BLUE)
+    if s.movement == .HEAT_METHOD {
+        // Leave a visible blue border around units occupying goal cells.
+        draw_markers(s.goal, goal_size, rl.BLUE)
+        draw_markers(s.units, unit_size, rl.RED, &s.goal)
+    } else {
+        draw_markers(s.units, unit_size, rl.RED)
+        draw_markers(s.goal, goal_size, rl.BLUE)
+    }
     rl.EndMode2D()
 }
 
-draw_markers :: proc(img: cv.Mat(f32), size: f32, color: rl.Color) {
+draw_markers :: proc(img: cv.Mat(f32), size: f32, color: rl.Color, inset_at: ^cv.Mat(f32) = nil) {
     for y in 0..<int(img.rows) {
         for x in 0..<int(img.cols) {
-            if img.data[x + y * int(img.cols)] <= 0 {
+            i := x + y * int(img.cols)
+            if img.data[i] <= 0 {
                 continue
             }
-            corner := [2]f32{f32(x) + 0.5, f32(y) + 0.5} - {size / 2, size / 2}
-            rl.DrawRectangleV(corner, {size, size}, color)
+            px := inset_at != nil && inset_at.data[i] > 0 ? size*0.5 : size
+            corner := [2]f32{f32(x) + 0.5, f32(y) + 0.5} - {px / 2, px / 2}
+            rl.DrawRectangleV(corner, {px, px}, color)
         }
     }
 }

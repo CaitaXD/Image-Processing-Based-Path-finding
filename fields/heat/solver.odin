@@ -11,10 +11,6 @@ WorkBuffers :: struct {
     a, b: cv.Mat(f32),
 }
 
-ConjugateGradient :: struct {
-    b, v, r, z, p, q: cv.Mat(f32),
-}
-
 HeatSolver :: struct {
     navmap:   cv.Mat(f32),
     field:    cv.Mat(f32),
@@ -22,7 +18,8 @@ HeatSolver :: struct {
     kernel:   cv.Mat(f32),
     inv_sqrt: cv.Mat(f32),
     work:     WorkBuffers,
-    cg:       ConjugateGradient,
+    rhs, solution: cv.Mat(f32),
+    cg:       jacobi.CG_Workspace,
     keep:     f32,
     rate:     f32,
     decay:    f32,
@@ -73,10 +70,9 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
 
     cv.realloc(&s.work.a, h, w, allocator)
     cv.realloc(&s.work.b, h, w, allocator)
-    cg_mats := [?]^cv.Mat(f32){&s.cg.b, &s.cg.v, &s.cg.r, &s.cg.z, &s.cg.p, &s.cg.q}
-    for m in cg_mats {
-        cv.realloc(m, h, w, allocator)
-    }
+    cv.realloc(&s.rhs, h, w, allocator)
+    cv.realloc(&s.solution, h, w, allocator)
+    jacobi.cg_ensure(&s.cg, w, h, allocator)
 
     if s.mg_coarsest == 0 do s.mg_coarsest = 4
     if s.config == (jacobi.Config{}) do s.config = jacobi.DEFAULT_CONFIG

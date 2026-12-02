@@ -9,6 +9,7 @@ Movement :: enum {
 	BFS,
 	GREEDY,
 	TROPICAL, // CUDA-only; rejected by the CPU pipeline
+	HEAT_METHOD,
 }
 
 bfs_field :: proc(s: ^Simulation) {

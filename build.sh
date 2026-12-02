@@ -12,6 +12,7 @@ case "$1" in
     -h|--help)
         echo "Usage: ./build.sh <build|run|check|test> <package> [Odin options]"
         echo "With no arguments, builds the app to procimg.bin."
+        echo "App build/run defaults to -o:speed unless -debug or -o:<mode> is passed."
         exit 0
         ;;
     build|run|check|test)
@@ -31,4 +32,17 @@ fi
 
 package=$1
 shift
-exec "${ODIN:-odin}" "$command" "$package" "-collection:procimg=$ROOT" "$@"
+
+# Interactive CPU solvers need optimized loops to stay within the frame budget.
+# Respect explicit optimization and debugging options.
+flags=()
+if [[ $package == . && ( $command == build || $command == run ) ]]; then
+    flags=(-o:speed)
+    for arg in "$@"; do
+        case "$arg" in
+            --) break ;;
+            -o:*|-debug) flags=(); break ;;
+        esac
+    done
+fi
+exec "${ODIN:-odin}" "$command" "$package" "-collection:procimg=$ROOT" "${flags[@]}" "$@"

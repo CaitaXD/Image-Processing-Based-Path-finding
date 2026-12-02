@@ -25,7 +25,7 @@ main :: proc() {
             continue
         }
         if i + 1 >= len(args) {
-            fmt.eprintln("--movement needs one of: heat, bfs, greedy, tropical")
+            fmt.eprintln("--movement needs one of: heat, bfs, greedy, tropical, heatmethod")
             os.exit(2)
         }
         i += 1
@@ -38,6 +38,8 @@ main :: proc() {
             movement = sim.Movement.GREEDY
         case "tropical":
             movement = sim.Movement.TROPICAL
+        case "heatmethod", "heat-method":
+            movement = sim.Movement.HEAT_METHOD
         case:
             fmt.eprintln("unknown movement:", args[i])
             os.exit(2)
