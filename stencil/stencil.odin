@@ -9,7 +9,7 @@ Kernel :: struct {
     active: cv.Mat(f32),
 }
 
-ensure :: proc(kernels: ^[dynamic]Kernel, mg: ^multigrid.Multigrid, allocator := context.allocator) {
+realloc :: proc(kernels: ^[dynamic]Kernel, mg: ^multigrid.Multigrid, allocator := context.allocator) {
     if kernels.allocator.procedure == nil do kernels.allocator = allocator
     resize(kernels, len(mg.levels))
     for i in 0..<len(mg.levels) {
@@ -32,14 +32,78 @@ destroy :: proc(kernels: ^[dynamic]Kernel) {
     kernels^ = {}
 }
 
-build_coarse_levels :: proc(mg: ^multigrid.Multigrid, kernels: []Kernel) {
-    finalize_level(mg, kernels, 0)
-    for i in 0..<len(mg.levels) - 1 {
-        coarsen(mg, kernels, i, i + 1)
+load_weights :: proc(k: ^Kernel, weights: []f32) {
+    w, h := int(k.active.cols), int(k.active.rows)
+    for c in 0..<9 {
+        cv.fill(&k.coef[c], 0)
+    }
+    cv.fill(&k.active, 0)
+    for y in 0..<h {
+        for x in 0..<w {
+            i := x + y * w
+            k.active.data[i] = 1
+            for c in 0..<9 {
+                nx := x + c % 3 - 1
+                ny := y + c / 3 - 1
+                if nx < 0 || ny < 0 || nx >= w || ny >= h { continue }
+                k.coef[c].data[i] = weights[c]
+            }
+        }
     }
 }
 
-coarsen :: proc(mg: ^multigrid.Multigrid, kernels: []Kernel, fi, ci: int) {
+diag_scale :: proc(k: ^Kernel, scale: []f32) {
+    w, h := int(k.active.cols), int(k.active.rows)
+    for y in 0..<h {
+        for x in 0..<w {
+            i := x + y * w
+            si := scale[i]
+            if si == 0 {
+                k.active.data[i] = 0
+                for c in 0..<9 { k.coef[c].data[i] = 0 }
+                k.coef[4].data[i] = 1
+                continue
+            }
+            k.active.data[i] = 1
+            kii := k.coef[4].data[i]
+            k.coef[4].data[i] = 1 - si * si * kii
+            for c in 0..<9 {
+                if c == 4 do continue
+                nx := x + c % 3 - 1
+                ny := y + c / 3 - 1
+                if nx < 0 || ny < 0 || nx >= w || ny >= h { k.coef[c].data[i] = 0; continue }
+                j := nx + ny * w
+                k.coef[c].data[i] = -si * k.coef[c].data[i] * scale[j]
+            }
+        }
+    }
+}
+
+apply :: proc(k: ^Kernel, x, out: ^cv.Mat(f32)) {
+    tmp: cv.Mat(f32)
+    defer if tmp.data != nil do cv.mat_destroy(&tmp)
+    cv.realloc(&tmp, int(x.rows), int(x.cols), context.allocator)
+    cv.mul(&k.coef[4], x, out)
+    for c in 0..<9 {
+        if c == 4 || c not_in k.used do continue
+        dx := c % 3 - 1
+        dy := c / 3 - 1
+        cv.fill(&tmp, 0)
+        cv.shift_copy(x, -dx, -dy, &tmp)
+        cv.mul(&k.coef[c], &tmp, &tmp)
+        cv.add(out, &tmp, out)
+    }
+}
+
+coarsen :: proc(mg: ^multigrid.Multigrid, kernels: []Kernel) {
+    finalize_level(mg, kernels, 0)
+    for i in 0..<len(mg.levels) - 1 {
+        coarsen_kernels(mg, kernels, i, i + 1)
+    }
+}
+
+@(private)
+coarsen_kernels :: proc(mg: ^multigrid.Multigrid, kernels: []Kernel, fi, ci: int) {
     fw, fh := mg.levels[fi].w, mg.levels[fi].h
     cw, ch := mg.levels[ci].w, mg.levels[ci].h
     for k in 0..<9 {
@@ -73,6 +137,7 @@ coarsen :: proc(mg: ^multigrid.Multigrid, kernels: []Kernel, fi, ci: int) {
     finalize_level(mg, kernels, ci)
 }
 
+@(private)
 finalize_level :: proc(mg: ^multigrid.Multigrid, kernels: []Kernel, i: int) {
     kernels[i].used = {4}
     for k in 0..<9 {
@@ -83,48 +148,5 @@ finalize_level :: proc(mg: ^multigrid.Multigrid, kernels: []Kernel, i: int) {
                 break
             }
         }
-    }
-}
-
-build_fine :: proc(coef: []cv.Mat(f32), active: ^cv.Mat(f32), inv_sqrt, kernel: []f32, w, h: int) {
-    for k in 0..<9 {
-        cv.fill(&coef[k], 0)
-    }
-    cv.fill(active, 0)
-    for y in 0..<h {
-        for x in 0..<w {
-            i := x + y * w
-            inv := inv_sqrt[i]
-            if inv == 0 {
-                coef[4].data[i] = 1
-                continue
-            }
-            active.data[i] = 1
-            coef[4].data[i] = 1 - inv * inv * kernel[4]
-            for k in 0..<9 {
-                if k == 4 do continue
-                nx := x + k % 3 - 1
-                ny := y + k / 3 - 1
-                if nx < 0 || ny < 0 || nx >= w || ny >= h do continue
-                j := nx + ny * w
-                coef[k].data[i] = -inv * kernel[k] * inv_sqrt[j]
-            }
-        }
-    }
-}
-
-apply :: proc(kernels: []Kernel, i: int, x, out: ^cv.Mat(f32)) {
-    tmp: cv.Mat(f32)
-    defer if tmp.data != nil do cv.mat_destroy(&tmp)
-    cv.realloc(&tmp, int(x.rows), int(x.cols), context.allocator)
-    cv.mul(&kernels[i].coef[4], x, out)
-    for k in 0..<9 {
-        if k == 4 || k not_in kernels[i].used do continue
-        dx := k % 3 - 1
-        dy := k / 3 - 1
-        cv.fill(&tmp, 0)
-        cv.shift_copy(x, -dx, -dy, &tmp)
-        cv.mul(&kernels[i].coef[k], &tmp, &tmp)
-        cv.add(out, &tmp, out)
     }
 }

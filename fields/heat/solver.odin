@@ -50,20 +50,26 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
 
     filter := s.kernel
 
-    cv.filter_2d(&s.navmap, &s.coverage, &filter)
+    // SPD normalization on binary walkability (cost does not affect routing)
+    // D0_i = sum_j k0_{i-j}*mask_j, mask_j = navmap_j>0
+    // s_i = sqrt(mask_i/D0_i), A_ij = -k_ij*s_i*s_j, A_ii = 1-k_ii*s_i^2
+    // A = I - keep*S0, eigenvalues in [decay, 2-decay]
+    mask, _ := cv.mat_new(f32, h, w, context.temp_allocator)
+    cv.threshold(&s.navmap, &mask, 0, 1, .BINARY)
+    cv.filter_2d(&mask, &s.coverage, &filter)
     cv.convert_to(&s.coverage, &s.coverage, cv.mat_type_of(f32), f64(1 / max(s.keep, f32(1e-6))))
-
-    cv.threshold(&s.navmap, &s.field, 0, 1e-6, .BINARY_INV)
-    cv.add(&s.coverage, &s.field, &s.coverage)
-    cv.fill(&s.field, 0)
 
     cv.realloc(&s.inv_sqrt, h, w, allocator)
     for i in 0..<w * h {
         s.inv_sqrt.data[i] = 0
         if s.navmap.data[i] > 0 {
-            s.inv_sqrt.data[i] = 1 / math.sqrt(s.coverage.data[i])
+            d0 := s.coverage.data[i]
+            if d0 > 0 {
+                s.inv_sqrt.data[i] = 1 / math.sqrt(d0)
+            }
         }
     }
+    cv.fill(&s.field, 0)
 
     cv.realloc(&s.work.a, h, w, allocator)
     cv.realloc(&s.work.b, h, w, allocator)
@@ -76,10 +82,11 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     if s.config == (jacobi.Config{}) do s.config = jacobi.DEFAULT_CONFIG
 
     multigrid.init(&s.mg, w, h, s.mg_coarsest, allocator)
-    stencil.ensure(&s.stencil, &s.mg, allocator)
+    stencil.realloc(&s.stencil, &s.mg, allocator)
     jacobi.ensure(&s.jacobi, &s.mg, allocator)
-    stencil.build_fine(s.stencil[0].coef[:], &s.stencil[0].active, s.inv_sqrt.data[:w*h], s.kernel.data[:9], w, h)
-    stencil.build_coarse_levels(&s.mg, s.stencil[:])
+    stencil.load_weights(&s.stencil[0], s.kernel.data[:9])
+    stencil.diag_scale(&s.stencil[0], s.inv_sqrt.data[:w*h])
+    stencil.coarsen(&s.mg, s.stencil[:])
     for i in 0..<len(s.mg.levels) {
         jacobi.level_init(&s.mg, s.stencil[:], s.jacobi[:], i)
     }
@@ -89,4 +96,3 @@ solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.alloc
     init(&s, navmap, rate, decay, allocator)
     return
 }
-

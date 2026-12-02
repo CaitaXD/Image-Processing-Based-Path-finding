@@ -24,16 +24,16 @@ init :: proc(s: ^Stencil, fine: ^cpush.Kernel, w, h: int, allocator := context.a
 
     // Build the full CPU-side hierarchy from the fine operator, mirroring CPU.
     cpu_levels: [dynamic]cpush.Kernel
-    cpush.ensure(&cpu_levels, &s.mg, allocator)
+    cpush.realloc(&cpu_levels, &s.mg, allocator)
     // copy fine into level 0
     for k in 0..<9 {
         copy(cpu_levels[0].coef[k].data[:w*h], fine.coef[k].data[:w*h])
     }
     copy(cpu_levels[0].active.data[:w*h], fine.active.data[:w*h])
-    cpush.build_coarse_levels(&s.mg, cpu_levels[:])
+    cpush.coarsen(&s.mg, cpu_levels[:])
 
-    // Allocate GPU levels mirroring CPU stencil.ensure, then upload.
-    ensure(&s.levels, &s.mg, allocator)
+    // Allocate GPU levels mirroring CPU stencil.realloc, then upload.
+    realloc(&s.levels, &s.mg, allocator)
     for i in 0..<count {
         upload(&s.levels[i], &cpu_levels[i], s.mg.levels[i].w, s.mg.levels[i].h)
     }

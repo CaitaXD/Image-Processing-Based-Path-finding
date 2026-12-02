@@ -23,8 +23,8 @@ upload :: proc(g: ^Kernel, c: ^cpush.Kernel, w, h: int) {
 }
 
 
-// Allocate GPU storage for one level set, mirroring CPU stencil.ensure (geometry from mg).
-ensure :: proc(kernels: ^[dynamic]Kernel, mg: ^cpmg.Multigrid, allocator := context.allocator) {
+// Allocate GPU storage for one level set, mirroring CPU stencil.realloc (geometry from mg).
+realloc :: proc(kernels: ^[dynamic]Kernel, mg: ^cpmg.Multigrid, allocator := context.allocator) {
     if kernels.allocator.procedure == nil do kernels.allocator = allocator
     resize(kernels, len(mg.levels))
     for i in 0..<len(mg.levels) {
@@ -37,8 +37,7 @@ ensure :: proc(kernels: ^[dynamic]Kernel, mg: ^cpmg.Multigrid, allocator := cont
 }
 
 // Apply the stencil operator on GPU: out = A x (mirrors CPU stencil.apply).
-apply :: proc(kernels: []Kernel, i: int, x, out: cuda.GpuMat, stream: rawptr = nil) {
-    k := kernels[i]
+apply :: proc(k: ^Kernel, x, out: cuda.GpuMat, stream: rawptr = nil) {
     w := int(cuda.gpu_mat_cols(x))
     h := int(cuda.gpu_mat_rows(x))
     gpumg.apply(k.coef, x, out, w, h, stream)

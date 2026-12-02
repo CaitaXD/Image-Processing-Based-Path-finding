@@ -14,10 +14,11 @@ HeatSolver :: struct {
     jacobi:      jacobi.Jacobi,
     w, h:         int,
 
-    navmap:       cuda.GpuMat,
-    field:        cuda.GpuMat,
-    coverage:     cuda.GpuMat,
-    inv_sqrt:     cuda.GpuMat,
+    navmap:        cuda.GpuMat,
+    walkable:      cuda.GpuMat,
+    field:         cuda.GpuMat,
+    coverage:      cuda.GpuMat,
+    inv_sqrt:      cuda.GpuMat,
     inv_sqrt_safe: cuda.GpuMat,
     diffuse_input: cuda.GpuMat,
     rhs, solution: cuda.GpuMat,
@@ -65,6 +66,7 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     s.filter = cuda.gpu_create_linear_filter(5, 5, &s.kernel_cpu, -1, -1, 0)
 
     s.navmap = cuda.gpu_mat_new(i32(h), i32(w), 5)
+    s.walkable = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.field = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.coverage = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.inv_sqrt = cuda.gpu_mat_new(i32(h), i32(w), 5)
@@ -74,18 +76,26 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
 
     cuda.gpu_mat_upload(s.navmap, &navmap_cpu)
 
-    cuda.gpu_filter_apply(s.filter, s.navmap, s.coverage)
+    // SPD normalization on binary walkability
+    mask_cpu: cv.Mat(f32)
+    cv.realloc(&mask_cpu, h, w, allocator)
+    defer cv.mat_destroy(&mask_cpu)
+    for i in 0..<w*h {
+        mask_cpu.data[i] = navmap_cpu.data[i] > 0 ? 1 : 0
+    }
+    cuda.gpu_mat_upload(s.walkable, &mask_cpu)
+    cuda.gpu_filter_apply(s.filter, s.walkable, s.coverage)
     cuda.gpu_mat_convertTo(&s.coverage, &s.coverage, 5, f64(1 / max(keep, f32(1e-6))), 0)
-
-    cuda.gpu_mat_threshold(&s.navmap, &s.field, 0, 1e-6, 1)
-    cuda.gpu_mat_add(&s.coverage, &s.field, &s.coverage)
     cuda.gpu_mat_setTo(&s.field, 0)
 
     cuda.gpu_mat_download(s.coverage, &coverage_cpu)
     for i in 0..<w*h {
         s.inv_sqrt_cpu.data[i] = 0
         if navmap_cpu.data[i] > 0 {
-            s.inv_sqrt_cpu.data[i] = 1 / math.sqrt(coverage_cpu.data[i])
+            d0 := coverage_cpu.data[i]
+            if d0 > 0 {
+                s.inv_sqrt_cpu.data[i] = 1 / math.sqrt(d0)
+            }
         }
     }
     cuda.gpu_mat_upload(s.inv_sqrt, &s.inv_sqrt_cpu)
@@ -122,7 +132,7 @@ destroy :: proc(s: ^HeatSolver) {
     if s.field.ptr == nil do return
     jacobi.workspace_destroy(&s.jacobi)
     mg.destroy(&s.stencil)
-    mats := [?]cuda.GpuMat{s.navmap, s.field, s.coverage, s.inv_sqrt, s.inv_sqrt_safe,
+    mats := [?]cuda.GpuMat{s.navmap, s.walkable, s.field, s.coverage, s.inv_sqrt, s.inv_sqrt_safe,
                           s.diffuse_input, s.rhs, s.solution}
     for m in mats do cuda.gpu_mat_destroy(m)
     cuda.gpu_filter_destroy(s.filter)
@@ -134,9 +144,8 @@ destroy :: proc(s: ^HeatSolver) {
 // heat-specific fine operator construction
 @(private)
 mg_fill_fine :: proc(s: ^HeatSolver, f: ^cpush.Kernel) {
-    w := s.w
-    h := s.h
-    cpush.build_fine(f.coef[:], &f.active, s.inv_sqrt_cpu.data[:w*h], s.kernel_cpu.data[:9], w, h)
+    cpush.load_weights(f, s.kernel_cpu.data[:9])
+    cpush.diag_scale(f, s.inv_sqrt_cpu.data[:s.w*s.h])
 }
 
 solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) -> (s: HeatSolver, err: runtime.Allocator_Error) #optional_allocator_error {
@@ -216,7 +225,7 @@ diffuse :: proc(s: ^HeatSolver) {
     cuda.gpu_mat_copyTo(&s.field, &s.diffuse_input)
     cuda.gpu_filter_apply(s.filter, s.diffuse_input, s.field)
     cuda.gpu_mat_divide(&s.field, &s.coverage, &s.field, 1)
-    cuda.gpu_mat_multiply(&s.field, &s.navmap, &s.field, 1)
+    cuda.gpu_mat_multiply(&s.field, &s.walkable, &s.field, 1)
 }
 
 @(private)
@@ -225,7 +234,9 @@ splat_clipped :: proc(img: ^cv.Mat(f32), navmap: cv.Mat(f32), pos: [2]int, sigma
     y := clamp(pos[1], 0, int(img.rows) - 1)
     splat(img, x, y, sigma)
     peak = cv.at(img, x, y)^
-    walkable := navmap
+    nav := navmap
+    walkable, _ := cv.mat_new(f32, int(navmap.rows), int(navmap.cols), context.temp_allocator)
+    cv.threshold(&nav, &walkable, 0, 1, .BINARY)
     cv.mul(img, &walkable, img)
     return
 }
@@ -267,6 +278,7 @@ capture_setup :: proc(s: ^HeatSolver, source: cuda.GpuMat, tol: f32, stream: raw
 
 capture_finalize :: proc(s: ^HeatSolver, stream: rawptr) {
     cuda.gpu_mat_multiply(&s.inv_sqrt, &s.solution, &s.field, 1, stream)
+    cuda.gpu_mat_multiply(&s.field, &s.walkable, &s.field, 1, stream)
 }
 
 capture_iterations :: proc(s: ^HeatSolver, max_iter: int, tol: f32) -> rawptr {

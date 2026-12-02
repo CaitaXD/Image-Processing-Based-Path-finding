@@ -32,6 +32,8 @@ visualization_name :: proc(v: sim.Visualization) -> string {
         return "heat"
     case .FLOW:
         return "flow"
+    case .TERRAIN:
+        return "terrain"
     }
     return "unknown"
 }

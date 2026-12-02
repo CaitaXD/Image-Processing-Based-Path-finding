@@ -81,6 +81,9 @@ run_cpu :: proc(movement: sim.Movement, image_path: string) {
         if rl.IsKeyPressed(.TWO) {
             active_visualization = .FLOW
         }
+        if rl.IsKeyPressed(.THREE) {
+            active_visualization = .TERRAIN
+        }
 
         if running || recorder.active || rl.IsKeyPressed(.SPACE) {
             if !(recorder.active && recorder.frames == 0) {
@@ -118,7 +121,7 @@ run_cpu :: proc(movement: sim.Movement, image_path: string) {
         sim.draw(&s, active_visualization, camera)
 
         rl.DrawText(rl.TextFormat("zoom: %.2fx", camera.zoom), 10, 10, 20, rl.WHITE)
-        rl.DrawText("Wheel: zoom   RMB/MMB: pan   Space: step   P: run/pause   R: regenerate   V: record   0: none   1: heat   2: flow   drag-and-drop: load image", 10, 34, 16, rl.LIGHTGRAY)
+        rl.DrawText("Wheel: zoom   RMB/MMB: pan   Space: step   P: run/pause   R: regenerate   V: record   0: none   1: heat   2: flow   3: terrain   drag-and-drop: load image", 10, 34, 16, rl.LIGHTGRAY)
 
         if recorder.active {
             label := rl.TextFormat("REC all views %d/%d", recorder.frames, ui.RECORD_SECONDS * sim.FPS)

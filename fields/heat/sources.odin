@@ -42,7 +42,9 @@ splat_clipped :: proc(img: ^cv.Mat(f32), navmap: cv.Mat(f32), pos: [2]int, sigma
     y := clamp(pos[1], 0, int(img.rows) - 1)
     splat(img, x, y, sigma)
     peak = cv.at(img, x, y)^
-    walkable := navmap
+    nav := navmap
+    walkable, _ := cv.mat_new(f32, int(navmap.rows), int(navmap.cols), context.temp_allocator)
+    cv.threshold(&nav, &walkable, 0, 1, .BINARY)
     cv.mul(img, &walkable, img)
     return
 }

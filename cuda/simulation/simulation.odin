@@ -40,9 +40,10 @@ Visualization :: enum {
     NONE,
     HEAT,
     FLOW,
+    TERRAIN,
 }
 
-VISUALIZATIONS  :: [?]Visualization{.NONE, .HEAT, .FLOW}
+VISUALIZATIONS  :: [?]Visualization{.NONE, .HEAT, .FLOW, .TERRAIN}
 
 Simulation :: struct {
     generation:  u64,
@@ -62,6 +63,8 @@ Simulation :: struct {
     map_gray:    []u8,
     heat_img:    rl.Image,
     heat_tex:    rl.Texture2D,
+    terrain_img: rl.Image,
+    terrain_tex: rl.Texture2D,
     pipe:        ^Pipeline,
     automata:    maps.Automata_Workspace,
     goal_dist:   cv.Mat(i32),
@@ -77,11 +80,14 @@ make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT) -> Simul
         movement    = movement,
         heat_img    = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         map_img     = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
+        terrain_img = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLANK),
     }
     s.heat_tex = rl.LoadTextureFromImage(s.heat_img)
     rl.SetTextureFilter(s.heat_tex, .BILINEAR)
     s.map_tex = rl.LoadTextureFromImage(s.map_img)
     rl.SetTextureFilter(s.map_tex, .POINT)
+    s.terrain_tex = rl.LoadTextureFromImage(s.terrain_img)
+    rl.SetTextureFilter(s.terrain_tex, .POINT)
 
     reset(&s)
     return s
@@ -284,7 +290,7 @@ update_heat :: proc(s: ^Simulation) {
 draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) {
     rl.BeginMode2D(camera)
     shown := visualization
-    if s.movement == .GREEDY {
+    if s.movement == .GREEDY && (shown == .HEAT || shown == .FLOW) {
         shown = .NONE
     }
     map_tint := rl.WHITE
@@ -298,6 +304,8 @@ draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) 
         rl.DrawTextureEx(s.heat_tex, {0, 0}, 0, 1, rl.WHITE)
     case .FLOW:
         draw_flow_field(s, camera)
+    case .TERRAIN:
+        rl.DrawTextureEx(s.terrain_tex, {0, 0}, 0, 1, rl.WHITE)
     case .NONE:
     }
 
@@ -351,6 +359,30 @@ map_texture_update :: proc(s: ^Simulation) {
     }
     s.map_tex = rl.LoadTextureFromImage(s.map_img)
     rl.SetTextureFilter(s.map_tex, .POINT)
+
+    terrain_texture_update(s)
+}
+
+terrain_texture_update :: proc(s: ^Simulation) {
+    if s.terrain_img.data == nil || s.navmap.data == nil do return
+    pixels := cast([^]rl.Color)s.terrain_img.data
+    for y in 0..<s.dims[1] {
+        for x in 0..<s.dims[0] {
+            cost := s.navmap.data[x + y * s.dims[0]]
+            if cost <= 0 {
+                pixels[x + y * s.dims[0]] = rl.Color{220, 60, 60, 170}
+            } else {
+                c := clamp(cost, 0, 1)
+                g := u8(90 + 140 * c)
+                pixels[x + y * s.dims[0]] = rl.Color{40, g, 60, 150}
+            }
+        }
+    }
+    if s.terrain_tex.id != 0 {
+        rl.UnloadTexture(s.terrain_tex)
+    }
+    s.terrain_tex = rl.LoadTextureFromImage(s.terrain_img)
+    rl.SetTextureFilter(s.terrain_tex, .POINT)
 }
 
 draw_flow_field :: proc(s: ^Simulation, camera: rl.Camera2D) {

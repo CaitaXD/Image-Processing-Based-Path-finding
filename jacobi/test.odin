@@ -33,12 +33,12 @@ smoother_settings_apply_to_next_cycle :: proc(t: ^testing.T) {
 @(private)
 prepare_identity :: proc(mg: ^multigrid.Multigrid, sd: ^[dynamic]stencil.Kernel, jd: ^[dynamic]Workspace, w := 1) {
     multigrid.init(mg, w, 1, 1)
-    stencil.ensure(sd, mg)
+    stencil.realloc(sd, mg)
     ensure(jd, mg)
     for &coef in sd^[0].coef do cv.fill(&coef, 0)
     cv.fill(&sd^[0].coef[4], 1)
     cv.fill(&sd^[0].active, 1)
-    stencil.build_coarse_levels(mg, sd^[:])
+    stencil.coarsen(mg, sd^[:])
     for i in 0..<len(mg.levels) {
         level_init(mg, sd^[:], jd^[:], i)
     }

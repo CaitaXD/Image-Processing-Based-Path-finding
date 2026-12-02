@@ -1,14 +1,11 @@
 package heat
 
+import stencil "procimg:stencil"
 import cv "procimg:odin-opencv"
 
 @(private)
 apply :: proc(s: ^HeatSolver, vm, om: ^cv.Mat(f32)) {
-    cv.mul(&s.inv_sqrt, vm, &s.work.a)
-    cv.filter_2d(&s.work.a, &s.work.b, &s.kernel)
-    cv.mul(&s.inv_sqrt, &s.work.b, om)
-    cv.convert_to(om, om, cv.mat_type_of(f32), -1)
-    cv.add(vm, om, om)
+    stencil.apply(&s.stencil[0], vm, om)
 }
 
 normalize :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), b, v: []f32) {
