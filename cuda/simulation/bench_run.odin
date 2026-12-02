@@ -13,7 +13,7 @@ Bench_Result :: struct {
 }
 
 run_bench :: proc(movement: Movement, unit_count: int, frames: int, warmup: int = 5) -> Bench_Result {
-	assert(movement == .HEAT || movement == .TROPICAL, "CUDA supports HEAT and TROPICAL; bfs and greedy are CPU-only")
+	assert(movement == .HEAT || movement == .TROPICAL || movement == .HEAT_STENCIL, "CUDA supports HEAT, HEAT_STENCIL and TROPICAL")
 
 	s: Simulation
 	setup_start := time.tick_now()

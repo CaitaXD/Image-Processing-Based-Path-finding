@@ -54,7 +54,7 @@ pipeline_setup :: proc(s: ^Simulation) {
 	if s.movement == .HEAT_METHOD {
 		cv.realloc(&p.goal_previous, h, w)
 		cv.fill(&p.goal_previous, 0)
-		if s.map_gray == nil do cv.realloc(&p.route_goal, h, w)
+		if s.map_gray == nil && s.preset == .CAVERNS do cv.realloc(&p.route_goal, h, w)
 	}
 	p.no_free_goal = false
 	p.heat_units.view = nil
@@ -96,7 +96,7 @@ pipeline_heat :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 	switch s.movement {
 	case .HEAT_METHOD:
 		source := &s.goal
-		if s.map_gray == nil {
+		if s.map_gray == nil && s.preset == .CAVERNS {
 			// A held goal cannot accept another unit. Don't make the
 			// rest of the cavern queue for it if a different goal is free.
 			target := units == nil ? &s.units : units
@@ -114,18 +114,32 @@ pipeline_heat :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 			source = &p.route_goal
 		}
 		s.last_heat_iterations = heatmethod.solve(&s.hm, source)
-	case .HEAT, .TROPICAL, .BFS, .GREEDY:
+	case .HEAT:
 		s.last_heat_iterations = heat.solve(&s.heat, &s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+	case .HEAT_STENCIL:
+		heat.stencil_potential_step(&s.stencil_heat, &s.goal, HEAT_STENCIL_SWEEPS)
+		s.last_heat_iterations = HEAT_STENCIL_SWEEPS
+	case .HEAT_FFT:
+		heat.fft_potential_solve(&s.fft_heat, &s.goal)
+		s.last_heat_iterations = 0
+	case .BFS:
+		bfs_field(s)
+	case .TROPICAL, .GREEDY:
 	}
 }
 
-pipeline_flow :: proc(s: ^Simulation) {
+potential :: proc(s: ^Simulation) -> cv.Mat(f32) {
 	switch s.movement {
-	case .HEAT_METHOD:
-		nav.update(&s.flow, s.hm.field)
-	case .HEAT, .TROPICAL, .BFS, .GREEDY:
-		nav.update(&s.flow, s.heat.field)
+	case .HEAT_METHOD: return s.hm.field
+	case .HEAT_STENCIL: return s.stencil_heat.field
+	case .HEAT_FFT: return s.fft_heat.field
+	case .HEAT, .TROPICAL, .BFS, .GREEDY: return s.heat.field
 	}
+	return {}
+}
+
+pipeline_flow :: proc(s: ^Simulation) {
+	nav.update(&s.flow, potential(s))
 }
 
 @(private)
@@ -281,7 +295,7 @@ pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 	}
 
 	switch s.movement {
-	case .HEAT, .HEAT_METHOD:
+	case .HEAT, .HEAT_METHOD, .HEAT_STENCIL, .HEAT_FFT:
 		pipeline_heat_step(s, target)
 	case .BFS:
 		pipeline_bfs_step(s, target)

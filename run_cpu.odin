@@ -3,13 +3,14 @@ package main
 import "core:fmt"
 import "core:math"
 import cv "procimg:odin-opencv"
+import "procimg:maps"
 import sim "procimg:simulation"
 import "procimg:ui"
 import rl "vendor:raylib"
 
-run_cpu :: proc(movement: sim.Movement, image_path: string) {
+run_cpu :: proc(movement: sim.Movement, image_path: string, preset: maps.Preset) {
     dims := [2]int{sim.W, sim.H}
-    s := sim.make(dims, 0, movement)
+    s := sim.make(dims, 0, movement, preset)
 
     if image_path != "" {
         img, ok := cv.imread(fmt.ctprintf("%s", image_path))

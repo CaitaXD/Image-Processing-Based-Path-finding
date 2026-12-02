@@ -10,6 +10,21 @@ Movement :: enum {
 	GREEDY,
 	TROPICAL, // CUDA-only; rejected by the CPU pipeline
 	HEAT_METHOD,
+	HEAT_STENCIL,
+	HEAT_FFT,
+}
+
+parse_movement :: proc(name: string) -> (Movement, bool) {
+	switch name {
+	case "heat", "heat-mg": return .HEAT, true
+	case "heat-stencil": return .HEAT_STENCIL, true
+	case "heat-fft": return .HEAT_FFT, true
+	case "bfs", "wavefront": return .BFS, true
+	case "greedy": return .GREEDY, true
+	case "tropical": return .TROPICAL, true
+	case "heatmethod", "heat-method": return .HEAT_METHOD, true
+	}
+	return .HEAT, false
 }
 
 bfs_field :: proc(s: ^Simulation) {

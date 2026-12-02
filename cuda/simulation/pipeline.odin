@@ -68,7 +68,7 @@ pipeline_setup :: proc(s: ^Simulation) {
 		p.profile_clock = cuda.gpu_mat_new(1, 7, 10)
 		cuda.gpu_mat_setTo(&p.profile_clock, 0)
 	}
-	frame_graph_capture(s)
+	if s.movement == .HEAT do frame_graph_capture(s)
 }
 
 pipeline_heat :: proc(s: ^Simulation) {
@@ -76,7 +76,7 @@ pipeline_heat :: proc(s: ^Simulation) {
 }
 
 pipeline_flow :: proc(s: ^Simulation) {
-	nav_cuda.update(&s.flow, s.heat.field)
+	nav_cuda.update(&s.flow, field_gpu(s))
 }
 
 resample_units :: proc(units: ^cuda.GpuMat, scratch: ^cuda.GpuMat, navmap: cuda.GpuMat, flow: cuda.GpuMat, p: ^Pipeline) {
@@ -86,19 +86,30 @@ resample_units :: proc(units: ^cuda.GpuMat, scratch: ^cuda.GpuMat, navmap: cuda.
 	units^, scratch^ = scratch^, units^
 }
 
+navmap_gpu :: proc(s: ^Simulation) -> cuda.GpuMat {
+	if s.movement == .HEAT_STENCIL do return s.stencil_heat.navmap
+	return s.heat.navmap
+}
+
+field_gpu :: proc(s: ^Simulation) -> cuda.GpuMat {
+	if s.movement == .HEAT_STENCIL do return s.stencil_heat.field
+	return s.heat.field
+}
+
 advect_goals :: proc(s: ^Simulation) {
 	s.frame += 1
 	p := s.pipe
 	w := s.dims[0]
 	h := s.dims[1]
+	nav := navmap_gpu(s)
 	cuda.advance_time(p.goal_time)
-	cuda.goal_flow(s.heat.navmap, p.goal_flow, p.goal_time, w, h)
-	resample_units(&s.goal, &p.goal_scratch, s.heat.navmap, p.goal_flow, p)
+	cuda.goal_flow(nav, p.goal_flow, p.goal_time, w, h)
+	resample_units(&s.goal, &p.goal_scratch, nav, p.goal_flow, p)
 }
 
 move_units :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
 	p := s.pipe
-	resample_units(target, &s.units_next, s.heat.navmap, s.flow.field, p)
+	resample_units(target, &s.units_next, navmap_gpu(s), s.flow.field, p)
 }
 
 pipeline_heat_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
@@ -128,6 +139,14 @@ pipeline_tropical_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
 	move_units(s, target)
 }
 
+pipeline_stencil_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
+	advect_goals(s)
+	heat_cuda.stencil_step(&s.stencil_heat, s.goal, HEAT_STENCIL_SWEEPS)
+	s.last_heat_iterations = HEAT_STENCIL_SWEEPS
+	nav_cuda.update(&s.flow, s.stencil_heat.field)
+	move_units(s, target)
+}
+
 pipeline_greedy_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
 	assert(false, "greedy is not implemented on CUDA")
 }
@@ -141,12 +160,16 @@ pipeline_step :: proc(s: ^Simulation, units: ^cuda.GpuMat = nil) {
 	switch s.movement {
 	case .HEAT:
 		pipeline_heat_step(s, target)
+	case .HEAT_STENCIL:
+		pipeline_stencil_step(s, target)
 	case .BFS:
 		pipeline_bfs_step(s, target)
 	case .GREEDY:
 		pipeline_greedy_step(s, target)
 	case .TROPICAL:
 		pipeline_tropical_step(s, target)
+	case .HEAT_METHOD, .HEAT_FFT:
+		assert(false, "unsupported CUDA movement")
 	}
 }
 

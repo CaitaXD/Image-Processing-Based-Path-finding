@@ -9,6 +9,9 @@ Movement :: enum {
 	BFS,
 	GREEDY,
 	TROPICAL,
+	HEAT_METHOD,
+	HEAT_STENCIL,
+	HEAT_FFT,
 }
 
 tropical_field :: proc(s: ^Simulation) {

@@ -3,15 +3,16 @@ package cuda_runner
 import "core:fmt"
 import "core:math"
 import cv "procimg:odin-opencv"
+import "procimg:maps"
 import sim "procimg:simulation"
 import sim_cuda "procimg:cuda/simulation"
 import "procimg:ui"
 import rl "vendor:raylib"
 
-run :: proc(mode: sim.Movement, image_path: string) {
+run :: proc(mode: sim.Movement, image_path: string, preset: maps.Preset) {
     movement := sim_cuda.Movement(mode)
     dims := [2]int{sim_cuda.W, sim_cuda.H}
-    s := sim_cuda.make(dims, 0, movement)
+    s := sim_cuda.make(dims, 0, movement, preset)
 
     if image_path != "" {
         img, ok := cv.imread(fmt.ctprintf("%s", image_path))

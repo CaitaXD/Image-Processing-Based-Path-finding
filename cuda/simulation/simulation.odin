@@ -25,6 +25,7 @@ HEAT_STEADY_MAX_ITER :: 10
 HEAT_STEADY_TOL      :: f32(1e-1)
 HEAT_RATE            :: 0.8
 HEAT_DECAY           :: f32(1e-4)
+HEAT_STENCIL_SWEEPS  :: 128
 GOAL_COUNT           :: 10
 SPAWN_FRACTION       :: 1.0
 GOAL_SAMPLES         :: 128
@@ -49,6 +50,7 @@ Simulation :: struct {
     generation:  u64,
     dims:        [2]int,
     heat:        heat_cuda.HeatSolver,
+    stencil_heat: heat_cuda.StencilSolver,
     movement:    Movement,
     last_heat_iterations: int,
     flow:        nav_cuda.FlowField,
@@ -61,6 +63,7 @@ Simulation :: struct {
     map_img:     rl.Image,
     map_tex:     rl.Texture2D,
     map_gray:    []u8,
+    preset:      maps.Preset,
     heat_img:    rl.Image,
     heat_tex:    rl.Texture2D,
     terrain_img: rl.Image,
@@ -71,13 +74,14 @@ Simulation :: struct {
     goal_queue:  cv.Mat(i32),
 }
 
-make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT) -> Simulation {
-    assert(movement == .HEAT || movement == .TROPICAL, "CUDA supports HEAT and TROPICAL; bfs and greedy are CPU-only")
+make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT, preset: maps.Preset = .CAVERNS) -> Simulation {
+    assert(movement == .HEAT || movement == .TROPICAL || movement == .HEAT_STENCIL, "CUDA supports HEAT, HEAT_STENCIL and TROPICAL")
 
     s := Simulation {
         dims        = dims,
         generation  = generation,
         movement    = movement,
+        preset      = preset,
         heat_img    = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         map_img     = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         terrain_img = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLANK),
@@ -96,15 +100,18 @@ make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT) -> Simul
 reset :: proc(s: ^Simulation) {
     seed := SEED + s.generation
     s.map_gray = nil
-    maps.cellular_automata(&s.navmap, s.dims, seed, &s.automata)
+    maps.generate(&s.navmap, s.dims, seed, &s.automata, s.preset)
     rebuild(s)
 }
 
 rebuild :: proc(s: ^Simulation) {
     seed := SEED + s.generation
     pipeline_graph_destroy(s)
-    if s.movement != .GREEDY {
+    if s.movement != .GREEDY && s.movement != .HEAT_STENCIL {
         heat_cuda.init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    }
+    if s.movement == .HEAT_STENCIL {
+        heat_cuda.stencil_init(&s.stencil_heat, s.navmap, HEAT_RATE, HEAT_DECAY)
     }
     units_cpu: cv.Mat(f32)
     units_comb_filter(&units_cpu, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
@@ -114,7 +121,7 @@ rebuild :: proc(s: ^Simulation) {
     cuda.gpu_mat_setTo(&s.units_next, 0)
     cv.realloc(&s.goal_dist, s.dims[1], s.dims[0])
     cv.realloc(&s.goal_queue, s.dims[1], s.dims[0])
-    
+
     goal_cpu: cv.Mat(f32)
     cv.realloc(&goal_cpu, s.dims[1], s.dims[0])
     cv.fill(&goal_cpu, 0)
@@ -130,7 +137,11 @@ rebuild :: proc(s: ^Simulation) {
     s.goal = cuda.gpu_mat_new(i32(s.dims[1]), i32(s.dims[0]), 5)
     cuda.gpu_mat_upload(s.goal, &goal_cpu)
     s.rng_state = seed
-    if s.movement != .GREEDY {
+    if s.movement == .HEAT_STENCIL {
+        for _ in 0..<120 do heat_cuda.stencil_step(&s.stencil_heat, s.goal, 4)
+        nav_cuda.flow_init(&s.flow, s.navmap)
+        nav_cuda.update(&s.flow, s.stencil_heat.field)
+    } else if s.movement != .GREEDY {
         heat_cuda.solve_steady_gpu(&s.heat, s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
         nav_cuda.flow_init(&s.flow, s.navmap)
         nav_cuda.update(&s.flow, s.heat.field)
@@ -284,7 +295,11 @@ step :: proc(s: ^Simulation, dt: f32) {
 }
 
 update_heat :: proc(s: ^Simulation) {
-    heat_cuda.update_texture(s.heat_tex, &s.heat_img, &s.heat)
+    if s.movement == .HEAT_STENCIL {
+        heat_cuda.update_texture_field(s.heat_tex, &s.heat_img, s.stencil_heat.field, s.stencil_heat.navmap, s.stencil_heat.w, s.stencil_heat.h)
+    } else {
+        heat_cuda.update_texture(s.heat_tex, &s.heat_img, &s.heat)
+    }
 }
 
 draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) {

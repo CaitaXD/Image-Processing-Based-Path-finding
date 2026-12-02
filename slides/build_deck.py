@@ -1,484 +1,363 @@
-import math
-import os
-import subprocess
+"""Build the Portuguese presentation from the actual Raylib recordings."""
+import csv
+from pathlib import Path
 
-from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
-from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Pt
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-RENDERS = os.path.join(HERE, "imagens", "renders")
-STAGES = os.path.join(HERE, "imagens", "etapas")
-OUT = os.path.join(HERE, "apresentacao.pptx")
-SLIDE_W = 13.333
+HERE = Path(__file__).resolve().parent
+MEDIA = HERE / "demos"
+OUT = HERE / "apresentacao.pptx"
 
-BG = RGBColor(0x14, 0x16, 0x1F)
-PANEL = RGBColor(0x23, 0x27, 0x36)
-ACCENT = RGBColor(0x4F, 0xC3, 0xF7)
-WARN = RGBColor(0xFF, 0xB7, 0x4D)
-TEXT = RGBColor(0xEE, 0xEE, 0xEE)
-MUTED = RGBColor(0xA0, 0xA6, 0xB8)
+with (MEDIA / "measurements.csv").open(newline="") as data:
+    rows = list(csv.DictReader(data))
+results = {r["case"]: r for r in rows}
+loads = []
+for r in rows:
+    load = r.get("load", "")
+    if load and load not in loads:
+        loads.append(load)
+default_grid = "256" if any(r.get("grid") == "256" for r in rows) else (rows[0].get("grid", "192") if rows else "192")
+LOADS = [("leve", "64"), ("média", "256"), ("pesada", "1024")]
+seen = {(r.get("load",""), r.get("grid","")) for r in rows}
+if not any(k in seen for k in LOADS):
+    LOADS = [(r.get("load",""), r.get("grid","")) for r in rows if r.get("load")]
 
-prs = Presentation()
-prs.slide_width = Inches(SLIDE_W)
-prs.slide_height = Inches(7.5)
-BLANK = prs.slide_layouts[6]
+def case_key(case, grid=default_grid):
+    key = f"{case}-g{grid}"
+    return key if key in results else case
+
+deck = Presentation()
+deck.slide_width = Inches(13.333)
+deck.slide_height = Inches(7.5)
+
+BG, PANEL = "101521", "192437"
+INK, SOFT, TEAL, GOLD = "F3F6FC", "A9BDD5", "5EE1D3", "FFD468"
 
 
-def text(s, x, y, w, h, lines, size=20, color=TEXT, bold=False, bullets=False,
-         align=None, font=None):
-    box = s.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
-    tf = box.text_frame
-    tf.word_wrap = True
-    for i, line in enumerate(lines):
-        level = 0
-        if isinstance(line, tuple):
-            line, level = line
-        if bullets:
-            line = ("\u2022 " if level == 0 else "\u2013 ") + line
-        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-        p.level = level
-        p.space_after = Pt(8)
+def color(hex_rgb):
+    return RGBColor.from_string(hex_rgb)
+
+
+def text(slide, x, y, w, h, value, *, size=20, ink=INK, bold=False, align=None):
+    frame = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h)).text_frame
+    frame.word_wrap = True
+    frame.margin_left = frame.margin_right = Inches(0.02)
+    frame.margin_top = frame.margin_bottom = 0
+    for index, line in enumerate(value.split("\n")):
+        p = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
+        p.space_after = Pt(7)
         if align is not None:
             p.alignment = align
         r = p.add_run()
         r.text = line
-        r.font.size = Pt(size - 2 * level)
+        r.font.name = "Aptos"
+        r.font.size = Pt(size)
+        r.font.color.rgb = color(ink)
         r.font.bold = bold
-        r.font.color.rgb = color
-        if font:
-            r.font.name = font
-    return box
+    return frame
 
 
-def new_slide(title, notes=None):
-    s = prs.slides.add_slide(BLANK)
+def box(slide, x, y, w, h, fill=PANEL):
+    shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+    shape.fill.solid()
+    shape.fill.fore_color.rgb = color(fill)
+    shape.line.fill.background()
+    return shape
+
+
+def slide(title, kicker, notes=""):
+    s = deck.slides.add_slide(deck.slide_layouts[6])
     s.background.fill.solid()
-    s.background.fill.fore_color.rgb = BG
-    text(s, 0.6, 0.3, 12.1, 0.9, [title], size=30, color=ACCENT, bold=True)
-    rule = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.6), Inches(1.15),
-                              Inches(1.6), Inches(0.05))
-    rule.fill.solid()
-    rule.fill.fore_color.rgb = ACCENT
-    rule.line.fill.background()
+    s.background.fill.fore_color.rgb = color(BG)
+    text(s, 0.62, 0.30, 11.5, 0.35, kicker, size=12, ink=TEAL, bold=True)
+    text(s, 0.60, 0.73, 12.1, 0.66, title, size=32, bold=True)
+    box(s, 0.62, 1.41, 12.05, 0.019, "33455F")
+    text(s, 0.62, 7.17, 11.6, 0.2, "VISÃO COMPUTACIONAL  /  PROCESSAMENTO DE IMAGENS", size=9, ink=SOFT)
+    text(s, 12.0, 7.13, 0.7, 0.24, f"{len(deck.slides):02d}", size=10, ink=SOFT, align=PP_ALIGN.RIGHT)
     if notes:
         s.notes_slide.notes_text_frame.text = notes
     return s
 
 
-def picture(s, path, x, y, max_w, max_h, caption=None):
-    with Image.open(path) as im:
-        w, h = im.size
-    scale = min(max_w / w, max_h / h)
-    pw, ph = w * scale, h * scale
-    s.shapes.add_picture(path, Inches(x + (max_w - pw) / 2), Inches(y),
-                         Inches(pw), Inches(ph))
-    if caption:
-        text(s, x, y + ph + 0.05, max_w, 0.6, [caption], size=14, color=MUTED,
-             align=PP_ALIGN.CENTER)
+def eq(s, x, y, w, value, *, h=0.86, size=21):
+    box(s, x, y, w, h)
+    text(s, x + 0.18, y + 0.16, w - 0.32, h - 0.17, value, size=size, ink=TEAL)
 
 
-def missing(s, x, y, w, h, name):
-    box = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y),
-                             Inches(w), Inches(h))
-    box.fill.solid()
-    box.fill.fore_color.rgb = PANEL
-    box.line.color.rgb = WARN
-    tf = box.text_frame
-    tf.word_wrap = True
-    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-    p = tf.paragraphs[0]
-    p.alignment = PP_ALIGN.CENTER
-    r = p.add_run()
-    r.text = "ainda não gerada: " + name
-    r.font.size = Pt(14)
-    r.font.color.rgb = WARN
+def number(value, decimals=3):
+    return f"{float(value):.{decimals}f}".replace(".", ",")
 
 
-def table(s, rows, x, y, col_widths, size=16, row_h=0.55):
-    shape = s.shapes.add_table(len(rows), len(rows[0]), Inches(x), Inches(y),
-                               Inches(sum(col_widths)),
-                               Inches(row_h * len(rows)))
-    tbl = shape.table
-    for j, w in enumerate(col_widths):
-        tbl.columns[j].width = Inches(w)
-    for i, row in enumerate(rows):
-        for j, val in enumerate(row):
-            cell = tbl.cell(i, j)
+def timing(case, grid=default_grid):
+    keys = [case_key(case, g) for _, g in LOADS] if LOADS else [case_key(case, grid)]
+    parts = []
+    for k in keys:
+        r = results.get(k)
+        if r is None: continue
+        g = r.get("grid", "?")
+        load = r.get("load", "")
+        label = f"{load} {g}×{g}" if load else f"{g}×{g}"
+        parts.append(f"{label}: {number(r['median_ms'])} ms (P95 {number(r['p95_ms'])})")
+    return "\n".join(parts) if parts else "sem medição"
+
+
+def arrival(case, grid=default_grid):
+    r = results.get(case_key(case, grid))
+    if r is None:
+        return "sem captura"
+    if int(r["arrival_frame"]) < 0:
+        return "não chegou durante o vídeo"
+    return f"chegou no quadro {r['arrival_frame']}"
+
+
+def movie(s, case, x, y, h, grid=default_grid):
+    w = h * 720 / 816
+    key = case_key(case, grid)
+    clip = MEDIA / f"{key}.mp4"
+    poster = MEDIA / f"{key}.png"
+    if not clip.exists():
+        clip = MEDIA / f"{case}.mp4"
+        poster = MEDIA / f"{case}.png"
+    if not clip.exists():
+        box(s, x, y, w, h)
+        text(s, x + 0.25, y + 0.5, w - 0.5, 1.0, "Captura não disponível", ink=SOFT)
+        return
+    s.shapes.add_movie(str(clip), Inches(x), Inches(y), Inches(w), Inches(h),
+                       poster_frame_image=str(poster), mime_type="video/mp4")
+
+
+def method(s, case, formula, explanation, *, formula_h=1.05):
+    eq(s, 0.62, 1.76, 6.70, formula, h=formula_h)
+    text(s, 0.64, 2.05 + formula_h, 6.58, 2.55, explanation, size=18)
+    text(s, 0.64, 5.72, 6.7, 0.82, timing(case), size=12, ink=GOLD, bold=True)
+    text(s, 0.64, 6.58, 6.7, 0.28, arrival(case), size=13, ink=SOFT)
+    movie(s, case, 7.84, 1.58, 5.50)
+
+
+def pair(s, cases, labels, top=1.58, h=4.38):
+    for idx, (case, label) in enumerate(zip(cases, labels)):
+        x = 0.66 + idx * 6.08
+        text(s, x, top, 5.9, 0.28, label, size=16, bold=True, align=PP_ALIGN.CENTER)
+        movie(s, case, x + 1.06, top + 0.36, h)
+        info_y = top + 0.36 + h + 0.06
+        info_h = max(0.6, 7.08 - info_y)
+        text(s, x, info_y, 5.9, info_h, f"{timing(case)}\n{arrival(case)}",
+             size=10, ink=GOLD, align=PP_ALIGN.CENTER)
+
+
+s = slide("Navegação em grade por campos escalares", "TRABALHO  /  VISÃO COMPUTACIONAL E PROCESSAMENTO DE IMAGENS",
+          "Sequência: propagar distância, filtrar com calor, trocar para frequência, ver a FFT falhar com paredes, "
+          "resolver o operador mascarado e acelerar com multigrid, comparar a frente tropical CUDA e introduzir custo de terreno.")
+text(s, 0.65, 1.76, 6.6, 0.9, "O que muda quando acrescentamos paredes e custos?", size=29, bold=True)
+text(s, 0.66, 3.02, 6.18, 1.9,
+     "Imagem de entrada → campo escalar → passo local.\n"
+     "Três cargas: leve 64×64, média 256×256, pesada 1024×1024. Cada demonstração tem 1 agente, 1 meta e vídeo capturado em Raylib.", size=22, ink=SOFT)
+text(s, 0.66, 5.82, 6.40, 0.5, "Clique nas imagens para reproduzir os vídeos.", ink=GOLD, size=16)
+movie(s, "04-fft-u-trap", 7.74, 1.61, 5.45)
+
+s = slide("O experimento", "CONFIGURAÇÃO / MEDIÇÃO E CAPTURA",
+          "Mesma semente, mesma meta fixa por cena e três cargas de grade. O tempo mede só a atualização do campo; "
+          "o vídeo mostra o comportamento do caminho separado do custo de renderização.")
+text(s, 0.68, 1.88, 5.95, 0.55, "Como comparamos", size=26, bold=True)
+text(s, 0.70, 2.62, 5.90, 2.8,
+     "• Cargas: leve 64×64, média 256×256, pesada 1024×1024.\n"
+     "• Cada caso: 1 agente, 1 meta, semente 42.\n"
+     "• Campo: 10 aquecimentos + 45 amostras; mediana e P95 em ms.\n"
+     "• Captura: Raylib + FFmpeg, 24 FPS, janela oculta.\n"
+     "• CUDA: sincronização incluída; upload da fonte e desenho excluídos.",
+     size=20, ink=SOFT)
+box(s, 7.0, 1.88, 5.55, 4.55)
+text(s, 7.28, 2.16, 5.0, 0.45, "O que observar", size=24, bold=True, ink=GOLD)
+text(s, 7.28, 2.82, 5.0, 3.2,
+     "Tempo do solver/campo por carga.\n\n"
+     "Se o agente chega e por qual trajetória.\n\n"
+     "Quando um operador falha por não representar paredes ou custo.\n\n"
+     "Diferença entre correção do campo e velocidade de execução.",
+     size=20, ink=SOFT)
+
+s = slide("Wavefront por convolução tropical", "01 / MAPA ABERTO · CPU",
+          "Em vez de fila BFS, a frente avança por dilatação morfológica: uma convolução min-plus/densa sobre a grade. "
+          "Cada nível propaga a distância para os quatro vizinhos, mascarando paredes e células já visitadas.")
+method(s, "01-wavefront-open",
+       "D(g) = 0;  D(p) = 1 + min D(q),  q ∈ N₄(p)",
+       "Inicialize a máscara da meta. A cada passo k, dilate a frente com kernel 4-vizinhos, interseccione com células passáveis e não visitadas.\n"
+       "As novas células recebem distância k; repita até a frente esvaziar. É o mesmo resultado da BFS em passos uniformes, mas calculado como operação densa de imagem.\n"
+       "Custo O(N·D) no pior caso, pois cada nível varre a grade.")
+
+s = slide("Potencial de calor só com estêncil", "02 / MAPA ABERTO · CPU E CUDA",
+          "O operador de uma passagem é uma convolução 3×3. Em uma borda sem fluxo, um vizinho ausente equivale ao próprio centro. "
+          "δ = 10⁻⁴, r = 0,8; 128 aplicações por atualização. É difusão explícita amortecida, não uma chamada ao solver multigrid.")
+eq(s, 0.62, 1.76, 12.1, "Hᵏ⁺¹(p) = (1 − δ)[Hᵏ(p) + (r/4) Σ(Hᵏ(q) − Hᵏ(p))] + g(p)", h=1.0)
+text(s, 0.64, 2.88, 12.0, 0.72,
+     "O calor nasce na meta. A máscara 3 × 3 mistura centro e quatro vizinhos; paredes ficam fora do acoplamento. "
+     "Cada passagem custa O(N); a versão CUDA faz o mesmo estêncil ponto a ponto na GPU.", size=17)
+pair(s, ("02-stencil-open", "10-stencil-cuda-open"), ("CPU · estêncil ponto a ponto", "CUDA · estêncil ponto a ponto"), top=3.66, h=2.32)
+
+s = slide("O mesmo equilíbrio no domínio da frequência", "03 / MAPA ABERTO · CPU · FFTW",
+          "A DCT-II e a DCT-III são calculadas via FFT. A extensão par implementa exterior refletor "
+          "na grade aberta, sem o atalho artificial do contorno periódico. "
+          "ωₓ = πk/W e ωᵧ = πℓ/H. A fórmula é a transformada de (I − K)H = g no retângulo homogêneo.")
+method(s, "03-fft-open",
+       "Ĥ = ĝ / [δ + (1 − δ)r(1 − (cos ωₓ + cos ωᵧ)/2)]",
+       "No equilíbrio, H = K*H + g. A transformada diagonaliza o estêncil homogêneo: uma divisão por frequência.\n"
+       "Usamos transformadas cosseno implementadas via FFT para refletir nas bordas externas.\n"
+       "Custo O(N log N), sem a propagação passo a passo.",
+       formula_h=1.16)
+
+s = slide("Paredes: por que a FFT perde a rota?", "04 / MESMO SOLVER · ARMADILHA EM U",
+          "A captura mostra a parede preta e aplica a máscara no seguidor, não no operador espectral. "
+          "O calor aberto ainda atravessa a região que deveria estar bloqueada; a trajetória chega à face interna em vez de sair pela esquerda.")
+method(s, "04-fft-u-trap",
+       "Kₚ ≠ K_q  ⇒  não há um único símbolo para a grade com paredes.",
+       "A unidade precisa começar afastando-se da meta, pela abertura à esquerda.\n"
+       "A FFT aberta não conhece a parede. O movimento não atravessa células bloqueadas, mas o campo ainda aponta através delas.\n"
+       "O estêncil ponto a ponto não tem esse problema: ele aplica a máscara localmente. Medimos o tempo mesmo com a rota incorreta.",
+       formula_h=1.12)
+
+s = slide("Multigrid: acelerar o operador mascarado", "05 / PAREDES · CG PRÉ-CONDICIONADO",
+          "O estêncil ponto a ponto respeita paredes, mas converge devagar: Jacobi suaviza rápido o erro de alta frequência, "
+          "enquanto componentes suaves demoram muitas iterações. Multigrid resolve isso tratando cada escala na grade certa.")
+eq(s, 0.66, 1.79, 12, "A = I − (1 − δ)D⁻½ K₀ D⁻½      ·      Av = b      ·      H = D⁻½v", h=0.88)
+eq(s, 0.66, 2.87, 12, "r = b − Av   →   Aᶜeᶜ = Pᵀr   →   v ← v + Peᶜ", h=0.87)
+text(s, 0.71, 4.05, 11.8, 2.52,
+     "Como funciona: (1) relaxa com Jacobi para suavizar o erro; (2) calcula o resíduo r = b − Av; "
+     "(3) restringe r para uma grade mais grossa, onde o erro suave vira alta frequência; "
+     "(4) resolve/corrige na grade grossa (Aᶜ = PᵀAP); (5) interpola a correção de volta e relaxa de novo. Repetir isso forma o ciclo V.\n"
+     "Por que é útil: resolve o mesmo sistema com paredes muito mais rápido que só estêncil/Jacobi, "
+     "especialmente em grades grandes. Aqui o ciclo V pré-condiciona o gradiente conjugado (até 120 iterações, tol. 10⁻⁵).",
+     size=18)
+
+s = slide("Multigrid na armadilha: CPU × CUDA", "06 / COMPARAÇÃO COM O MESMO MAPA E FONTE",
+          "O seguidor estritamente ascendente é o mesmo para os dois campos gravados. "
+          "CUDA mede a resolução com sincronização, sem upload da fonte nem leitura para desenho.")
+pair(s, ("05-mg-cpu-u-trap", "06-mg-cuda-u-trap"), ("CPU · operador com paredes", "CUDA · operador com paredes"))
+
+s = slide("Wavefront denso em CUDA", "07 / CONVOLUÇÃO TROPICAL · MAPA ABERTO",
+          "A versão CUDA do projeto usa min-plus (não soma de produtos) e dois buffers de distância. "
+          "Faz um teste de estabilidade a cada 8 níveis e limita a W+H níveis; um labirinto mais longo "
+          "pode atingir o limite. Na medição aberta, compare o custo denso em GPU com o wavefront por dilatação no CPU.")
+method(s, "07-tropical-cuda-open",
+       "Dᵏ⁺¹(p) = min{Dᵏ(p), 1 + min Dᵏ(q)}   q ∈ N₄(p)",
+       "Troque soma por mínimo e produto por soma: um estêncil min-plus, com dois buffers.\n"
+       "Uma thread por célula relaxa a distância; como no wavefront CPU denso, cada nível varre toda a grade.\n"
+       f"Referência: wavefront CPU no mesmo mapa, {timing('01-wavefront-open')}.")
+
+s = slide("Novo problema: custo sem parede", "08 / PÂNTANO · MESMA GEOMETRIA, OUTRA QUALIDADE DE ROTA",
+          "A área escura é lama andável, não obstáculo. Para comparar, a circunferência azul é a meta "
+          "e a trajetória amarela é a sequência de posições registrada pelo simulador.")
+eq(s, 0.62, 1.77, 6.67, "c(p) = 1/e(p)    ·    C(γ) = Σ |Δp| / e(p)", h=0.86)
+text(s, 0.64, 2.98, 6.43, 2.74,
+     "e = 0: parede. e > 0: passagem possível, mesmo quando lenta.\n"
+     "Uma trajetória curta em pixels pode atravessar lama e sair mais cara que outra um pouco mais longa.\n"
+     "O calor binário não distingue lama de chão seco. Ele serve aqui de controle.", size=20)
+text(s, 0.64, 5.82, 6.7, 0.90, f"Multigrid CPU\n{timing('08-mg-swamp')}", size=12, ink=GOLD, bold=True)
+movie(s, "08-mg-swamp", 7.84, 1.58, 5.50)
+
+s = slide("Heat Method: uma distância aproximada", "09 / DIFUSÃO → DIREÇÃO → POISSON",
+          "A referência de Crane et al. reconstrói uma distância geodésica aproximada. Esta implementação "
+          "faz diferenças em faces da grade e impõe fluxo nulo em paredes. O deslocamento μ regulariza "
+          "o modo constante de Neumann. A normalização é não linear; os dois sistemas são lineares.")
+eq(s, 0.65, 1.76, 12.0, "1    (I + τL)u ≈ g                      Difundir calor da fonte", h=0.78)
+eq(s, 0.65, 2.69, 12.0, "2    X = −∇u / ‖∇u‖                   Normalizar a direção para fora", h=0.78)
+eq(s, 0.65, 3.61, 12.0, "3    (L + μI)φ = div X                 Integrar; L ≈ −Δ, φ ≈ −distância", h=0.78)
+text(s, 0.67, 4.78, 11.9, 1.82,
+     "A divergência combina fluxos de face opostos entre vizinhos. Nas paredes, o fluxo é zero.\n"
+     "A difusão e Poisson são lineares; a normalização não é. Com número fixo de ciclos multigrid, "
+     "o trabalho por atualização é aproximadamente O(N).", size=20)
+
+s = slide("Heat Method no pântano", "10 / CUSTO APLICADO DEPOIS DE POISSON",
+          "O potencial é calculado somente a partir da geometria binária. O agente escolhe um passo "
+          "admissível pelo ganho de potencial vezes a facilidade do destino, por distância. "
+          "Isso é um viés local de navegação, não uma resolução exata da geodésica ponderada.")
+pair(s, ("08-mg-swamp", "09-heat-method-swamp"), ("Calor binário · multigrid", "Heat Method + custo local"))
+old, new = results.get(case_key("08-mg-swamp")), results.get(case_key("09-heat-method-swamp"))
+if old and new:
+    s.notes_slide.notes_text_frame.text += (
+        f"\nCusto acumulado observado: {number(old['path_cost'], 1)} no calor binário, "
+        f"{number(new['path_cost'], 1)} no Heat Method. Ganho local por passo: Δφ·e(q)/|q−p|."
+    )
+
+s = slide("O que foi medido", "11 / TRÊS CARGAS · 45 AMOSTRAS POR CASO · EXCLUI DESENHO E VÍDEO",
+          "Cargas leve/média/pesada: 64×64, 256×256 e 1024×1024. Dez atualizações de aquecimento, depois 45 fontes perturbadas. "
+          "O cronômetro cobre a atualização do campo; em CUDA a sincronização é incluída e o upload da fonte é excluído. "
+          "As capturas são execução visual com meta fixa a 24 FPS; chegada não é a duração do solver.")
+headers = ["Carga", "Grade", "Mapa", "Campo", "Backend", "Mediana (ms)", "P95 (ms)", "Chegada"]
+data_rows = []
+for r in results.values():
+    data_rows.append([r.get("load", "—"), r.get("grid", "—"), r["map"], r["mode"], r["backend"],
+                      number(r["median_ms"]), number(r["p95_ms"]),
+                      r["arrival_frame"] if int(r["arrival_frame"]) >= 0 else "—"])
+
+cost_note = "" if not (old and new) else (
+    f"  ·  Custo acumulado no pântano: {number(old['path_cost'], 1)} (calor binário) "
+    f"× {number(new['path_cost'], 1)} (Heat Method).")
+note = "Campo em ms; chegada em quadros; — indica que não chegou no vídeo." + cost_note
+
+def measurement_table(target_slide, rows, note_text):
+    nrows = len(rows) + 1
+    row_h = min(0.28, 4.55 / max(nrows, 1))
+    table_h = row_h * nrows
+    table = target_slide.shapes.add_table(nrows, len(headers), Inches(0.66), Inches(1.66), Inches(12.0), Inches(table_h)).table
+    for column, width in zip(table.columns, (0.9, 0.8, 1.2, 2.2, 1.1, 1.8, 1.8, 2.2)):
+        column.width = Inches(width)
+    all_rows_local = [headers] + rows
+    for i, row in enumerate(all_rows_local):
+        for j, value in enumerate(row):
+            cell = table.cell(i, j)
             cell.fill.solid()
-            cell.fill.fore_color.rgb = ACCENT if i == 0 else PANEL
-            cell.text_frame.word_wrap = True
-            r = cell.text_frame.paragraphs[0].add_run()
-            r.text = val
-            r.font.size = Pt(size)
-            r.font.bold = i == 0
-            r.font.color.rgb = BG if i == 0 else TEXT
-    return shape
+            cell.fill.fore_color.rgb = color(TEAL if i == 0 else (PANEL if i % 2 else "223149"))
+            tf = cell.text_frame
+            tf.word_wrap = False
+            tf.margin_top = Pt(2)
+            tf.margin_bottom = Pt(2)
+            tf.margin_left = Pt(4)
+            tf.margin_right = Pt(3)
+            p = tf.paragraphs[0]
+            p.space_after = Pt(0)
+            run = p.add_run()
+            run.text = value
+            run.font.name = "Aptos"
+            run.font.size = Pt(9 if i == 0 else 10)
+            run.font.bold = i == 0
+            run.font.color.rgb = color(BG if i == 0 else INK)
+    text(target_slide, 0.66, 1.66 + table_h + 0.12, 12.0, 0.45, note_text, size=12, ink=SOFT)
 
+mid = (len(data_rows) + 1) // 2
+measurement_table(s, data_rows[:mid], note)
+s2 = slide("O que foi medido (continuação)", "11 / TRÊS CARGAS · 45 AMOSTRAS POR CASO · EXCLUI DESENHO E VÍDEO",
+           "Continuação da tabela de medições: cargas, modos e chegadas.")
+measurement_table(s2, data_rows[mid:], note)
 
-def flow_boxes(s, labels, y):
-    n = len(labels)
-    bw, gap = 1.75, 0.4
-    x0 = (SLIDE_W - (n * bw + (n - 1) * gap)) / 2
-    for i, lines in enumerate(labels):
-        x = x0 + i * (bw + gap)
-        box = s.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x),
-                                 Inches(y), Inches(bw), Inches(1.4))
-        box.fill.solid()
-        box.fill.fore_color.rgb = PANEL
-        box.line.color.rgb = ACCENT
-        tf = box.text_frame
-        tf.word_wrap = True
-        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-        for k, line in enumerate(lines):
-            p = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
-            p.alignment = PP_ALIGN.CENTER
-            r = p.add_run()
-            r.text = line
-            r.font.size = Pt(16 if k == 0 else 13)
-            r.font.bold = k == 0
-            r.font.color.rgb = TEXT
-        if i < n - 1:
-            arrow = s.shapes.add_shape(MSO_SHAPE.RIGHT_ARROW,
-                                       Inches(x + bw + 0.06), Inches(y + 0.55),
-                                       Inches(gap - 0.12), Inches(0.3))
-            arrow.fill.solid()
-            arrow.fill.fore_color.rgb = ACCENT
-            arrow.line.fill.background()
+s = slide("Resumo e referências", "12 / O OPERADOR PRECISA REPRESENTAR O PROBLEMA",
+          "Os tempos são desta máquina e desta grade, não uma previsão de desempenho universal. "
+          "Os vídeos MP4 também são entregues separadamente para visualizadores que não reproduzem mídia incorporada.")
+text(s, 0.68, 1.83, 11.90, 2.33,
+     "Wavefront resolve a distância discreta. O estêncil explícito mostra a difusão. A FFT resolve de uma vez quando o operador é homogêneo.\n"
+     "Paredes quebram a invariância da FFT; o estêncil ponto a ponto respeita a máscara e o multigrid acelera a solução. O pântano exige distinguir passagem possível de passagem barata.",
+     size=23)
+box(s, 0.67, 4.27, 12.0, 2.36)
+text(s, 0.86, 4.48, 11.65, 1.93,
+     "Crane, Weischedel & Wardetzky — Geodesics in Heat (2013).\n"
+     "Briggs, Henson & McCormick — A Multigrid Tutorial (2000).\n"
+     "Frigo & Johnson — The Design and Implementation of FFTW3 (2005).\n"
+     "Raylib e FFmpeg para captura; dados e procedimento em slides/README.md.",
+     size=18, ink=SOFT)
 
+atlas = MEDIA / "presets.png"
+if atlas.exists():
+    s = slide("Mapas para reproduzir o experimento", "APÊNDICE / CAPTURA RAYLIB")
+    text(s, 0.65, 1.81, 6.4, 2.7,
+         "Passe o nome do mapa no lugar do arquivo de imagem.\n"
+         "Abertura, cavernas, armadilha em U, retângulos e labirinto isolam a geometria.\n"
+         "Colinas mostram gradientes suaves. O pântano destaca o desvio por custo sem introduzir paredes.",
+         size=21)
+    eq(s, 0.65, 5.12, 6.65, "./procimg.bin --movement heat-method swamp", h=0.94, size=17)
+    h = 5.47
+    s.shapes.add_picture(str(atlas), Inches(7.79), Inches(1.57), Inches(h * 720 / 816), Inches(h))
 
-def explain(title, items, img=None, caption=None, notes=None, size=18):
-    s = new_slide(title, notes)
-    if img:
-        text(s, 0.6, 1.45, 6.4, 5.6, items, size=size, bullets=True)
-        picture(s, img, 7.3, 1.45, 5.4, 5.0, caption)
-    else:
-        text(s, 0.6, 1.45, 12.1, 5.6, items, size=size, bullets=True)
-    return s
-
-
-def stage_slide(title, items, notes=None):
-    s = new_slide(title, notes)
-    n = len(items)
-    cols = min(4, n)
-    rows = math.ceil(n / cols)
-    cell_w = 12.1 / cols
-    cell_h = 5.6 / rows
-    for k, (name, caption) in enumerate(items):
-        r, c = divmod(k, cols)
-        x = 0.6 + c * cell_w
-        y = 1.45 + r * cell_h
-        path = os.path.join(STAGES, name + ".png")
-        if os.path.exists(path):
-            picture(s, path, x, y, cell_w - 0.3, cell_h - 0.8, caption)
-        else:
-            missing(s, x + 0.1, y, cell_w - 0.5, cell_h - 0.8, name)
-            text(s, x, y + cell_h - 0.75, cell_w - 0.3, 0.6, [caption], size=14,
-                 color=MUTED, align=PP_ALIGN.CENTER)
-    return s
-
-
-def real(name):
-    return os.path.join(RENDERS, name + ".png")
-
-
-def ensure_renders():
-    os.makedirs(RENDERS, exist_ok=True)
-    for name in ("none", "heat", "flow"):
-        for t in (0, 6, 9):
-            out = real(f"{name}_t{t}")
-            if os.path.exists(out):
-                continue
-            src = os.path.join(ROOT, f"procimg_{name}.mp4")
-            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", str(t),
-                            "-i", src, "-frames:v", "1", "-vf", "scale=600:600",
-                            out], check=True)
-
-
-ensure_renders()
-
-# 1. Título
-s = prs.slides.add_slide(BLANK)
-s.background.fill.solid()
-s.background.fill.fore_color.rgb = BG
-text(s, 0.8, 2.3, 11.7, 1.2, ["Path-finding como processamento de imagem"], size=44,
-     color=ACCENT, bold=True)
-text(s, 0.8, 3.5, 11.7, 0.8,
-     ["OpenCV + GpuMat + gpumg: CPU e GPU no mesmo pipeline"], size=24)
-text(s, 0.8, 4.4, 11.7, 1.4,
-     ["Grades 400 x 400 e 1000 x 1000  |  até 50.000 unidades",
-      "Heat em CPU/CUDA  |  BFS e greedy CPU-only  |  tropical CUDA-only"],
-     size=18, color=MUTED)
-
-# 2. A ideia
-s = new_slide("A ideia")
-text(s, 0.6, 1.45, 12.1, 5.6, [
-    "Unidades e objetivo são imagens (grades), não listas de posições",
-    "O objetivo é espalhado como um campo de calor por difusão; o gradiente do "
-    "calor aponta cada célula na direção do objetivo",
-    "Uma unidade se move lendo o campo vetorial sob ela: esse movimento é uma "
-    "advecção (cv2.remap)",
-    "Os buffers são alocados uma vez no reset e reescritos a cada quadro",
-    "As mesmas imagens podem viver em cv::Mat (CPU) ou cv::cuda::GpuMat (GPU)",
-    "A versão CUDA mantém heat solver, BFS geodésico, campo vetorial e "
-    "roteamento no dispositivo; o multigrid nativo fica na biblioteca separada gpumg",
-    "Especificação: OpenCV + CUDA; sem um pipeline paralelo de lógica diferente",
-], size=22, bullets=True)
-
-# 3. Um quadro
-s = new_slide("Um quadro = operações de imagem em CPU ou GPU")
-flow_boxes(s, [
-    ["Board", "imagem de rótulos"],
-    ["1  Limiar", "máscaras"],
-    ["2  Calor", "filtro + gradiente conjugado"],
-    ["3  Campo vetorial", "gradiente"],
-    ["4  Roteamento", "claim / scatter"],
-    ["5  Atualização", "imagem das unidades"],
-], 1.9)
-text(s, 0.6, 3.9, 12.1, 3.0, [
-    "Cada caixa é uma operação sobre uma matriz: filtros, limiares, álgebra "
-    "elementar, magnitude, merge e espalhamento por coordenadas",
-    "Na GPU, essas matrizas são GpuMat e as operações de roteamento viram kernels CUDA",
-    "O invariante é o mesmo nos dois backends: uma unidade por célula e massa conservada",
-], size=20, bullets=True)
-
-# 4. Entrada
-s = new_slide("Entrada: uma imagem de rótulos")
-table(s, [
-    ["Valor", "Significado", "Definido a partir de"],
-    ["0", "parede (não caminhável)", "navmap"],
-    ["1", "célula livre caminhável", "navmap"],
-    ["2", "unidade", "imagem de unidades > 0"],
-    ["3", "objetivo", "imagem do objetivo > 0"],
-], 0.6, 1.5, [1.6, 5.0, 5.5], size=18, row_h=0.6)
-text(s, 0.6, 4.9, 12.1, 2.0, [
-    "Prioridade: objetivo sobre unidade sobre célula livre",
-    "Unidades e objetivo compartilham essa imagem, então um único limiar pode "
-    "separá-los (etapa 1 da especificação)",
-], size=20, bullets=True)
-
-# 5. Op 1 tabela
-s = new_slide("Op 1: máscaras de limiar a partir de uma imagem")
-table(s, [
-    ["Máscara", "Chamada OpenCV", "Seleciona"],
-    ["walkable", "threshold(board, 0, BINARY)", "board > 0"],
-    ["beyond", "threshold(board, 1, BINARY)", "board > 1: unidade ou objetivo"],
-    ["goal_mask", "threshold(board, 2, BINARY)", "board > 2: objetivo"],
-    ["goal_inv", "threshold(board, 2, BINARY_INV)", "board <= 2: não é objetivo"],
-    ["wall_mask", "threshold(board, 0, BINARY_INV)", "board <= 0: parede"],
-    ["units_mask", "bitwise_and(beyond, goal_inv)",
-     "células de unidade que não são o objetivo"],
-], 0.6, 1.5, [2.4, 4.6, 5.1], size=16, row_h=0.6)
-text(s, 0.6, 6.0, 12.1, 1.0, [
-    "BINARY_INV retorna maxval onde src <= thresh. bitwise_and é seguro aqui "
-    "porque as máscaras são de 8 bits.",
-], size=16, color=MUTED)
-
-# 6. Op 1 etapas
-stage_slide("Op 1: como ficam as máscaras", [
-    ("01_board", "board: 0 parede, 1 livre, 2 unidade, 3 objetivo (escalado)"),
-    ("02_walkable", "walkable"),
-    ("03_beyond", "beyond"),
-    ("04_goal_mask", "goal_mask"),
-    ("05_goal_inv", "goal_inv"),
-    ("06_wall_mask", "wall_mask"),
-    ("07_units_mask", "units_mask"),
-])
-
-# 7. Op 2
-explain("Op 2: difusão de calor", [
-    "Em vez de aquecer por milhares de passos, a simulação resolve o estado "
-    "estacionário do sistema de difusão",
-    "gradiente conjugado + multigrid: A x = b, onde A combina o kernel 3 x 3 com a máscara de "
-    "cobertura e a raiz quadrada da normalização",
-    "Taxa 0,8; decaimento 2e-4; até 10 iterações por quadro; tolerância 0,1",
-    "CPU: filter2D + gradiente conjugado em cv::Mat. CUDA: filter, multiplicações, reduções e "
-    "o V-cycle do multigrid em GpuMat",
-    "Resultado: o campo CUDA é numericamente igual ao CPU nos casos comparados",
-], img=real("heat_t0"),
-    caption="campo de calor; a mesma imagem alimenta CPU e GPU",
-    notes="Em cada substep: filter2D espalha o calor para os 8 vizinhos; divide "
-          "corrige as paredes; a máscara zera as paredes; o objetivo soma calor "
-          "de volta.")
-
-# 8. Calor ao longo do tempo
-s = new_slide("Calor ao longo do tempo (render real)")
-text(s, 0.6, 1.35, 12.1, 0.8, [
-    "As unidades começam à esquerda, onde o campo é fraco (azul escuro); o "
-    "objetivo é o ponto brilhante à direita",
-], size=18, color=TEXT)
-for k, (name, cap) in enumerate([("heat_t0", "0 s"), ("heat_t6", "6 s"),
-                                  ("heat_t9", "9 s")]):
-    picture(s, real(name), 0.6 + k * 4.1, 2.3, 3.8, 4.6, cap)
-
-# 10. Op 3
-explain("Op 3: campo vetorial (Sobel X e Y)", [
-    "O fluxo é uma derivada central do campo de calor: (hi - lo) / 2 nos eixos X e Y",
-    "Deslocamentos + máscaras: vizinhos fora da grade ou dentro de paredes "
-    "devolvem o valor da própria célula, evitando gradientes falsos na borda",
-    "mag = magnitude(gx, gy); max(mag, 1e-30); divide: vetores unitários",
-    "merge(gx, gy): campo de 2 canais, CV_32FC2",
-    "CPU: cv::shift_copy + copyTo + magnitude + merge",
-    "CUDA: warpAffine, máscaras GPU, magnitude e merge no dispositivo",
-    "O campo CUDA difere do CPU por menos de 1,2e-7 nos testes",
-], img=real("flow_t0"),
-    caption="setas = campo vetorial, a cada 8 células; preto = paredes; azul = objetivo",
-    notes="O comprimento unitário importa: a velocidade de uma unidade não depende "
-          "de quão íngreme é o calor, só da direção.")
-
-# 11. Op 3 etapas
-stage_slide("Op 3: Sobel X, Sobel Y e magnitude", [
-    ("09_flow_gx", "Sobel X (escalado -1..1)"),
-    ("10_flow_gy", "Sobel Y (escalado -1..1)"),
-    ("11_flow_mag", "magnitude (escalado 0..máx)"),
-])
-
-# 12. Op 4
-s = new_slide("Op 4: máscara de paredes")
-text(s, 0.6, 1.45, 12.1, 5.6, [
-    "setTo(0, wall_mask): células de parede recebem vetores zero",
-    "Efeito: paredes não carregam movimento, e o remap nunca escolhe uma parede "
-    "como destino, então nenhuma unidade entra numa parede",
-], size=20, bullets=True)
-
-# 13. Op 5
-explain("Op 5: roteamento move as unidades", [
-    "A entrada e a saída continuam sendo imagens: cada unidade é um valor 1 em "
-    "uma célula caminhável",
-    "CPU: até 8 rodadas de reivindicação sobre mapas de coordenadas e remap nearest",
-    "CUDA: kernel de scatter; cada unidade tenta reivindicar um destino livre com "
-    "atomicCAS e escreve exatamente uma vez",
-    "Se todos os vizinhos estiverem ocupados, a unidade permanece na própria célula",
-    "O destino é caminhável e só pode ser reivindicado por uma unidade",
-    "Invariante comum: no máximo uma unidade por célula e massa conservada",
-    "Teste em 1000 x 1000: 1000 unidades entram, 1000 saem; valor máximo da "
-    "célula permanece 1",
-], notes="No backend CUDA, a reivindicação é atômica no kernel. Cada thread "
-         "corresponde a uma unidade; a escrita final é um scatter uma-para-um. "
-         "Isso elimina a duplicação de massa e mantém a mesma regra de ocupação "
-         "da versão CPU.")
-
-# 14. Op 5 etapas
-stage_slide("Op 5: unidades antes e depois do remap", [
-    ("12_units_before", "unidades antes do remap"),
-    ("13_map_dx", "deslocamento map_x (cinza = sem movimento)"),
-    ("14_map_dy", "deslocamento map_y (cinza = sem movimento)"),
-    ("15_units_after", "unidades depois do remap"),
-])
-
-# Tropical experiment
-s = new_slide("Experimento: convolução tropical")
-text(s, 0.6, 1.45, 12.1, 5.6, [
-    "No semianel tropical, (+) vira mínimos e (×) vira somas",
-    "Kernel 3 x 3: [∞, 1, ∞; 1, 0, 1; ∞, 1, ∞]",
-    "Uma iteração calcula D(p) = min(D(p), min_q D(q) + 1) nos quatro vizinhos",
-    "Repetir até convergir produz a mesma distância geodésica do BFS",
-    "É uma operação de imagem morfológica/min-plus, útil como experimento e "
-    "comparação com a difusão de calor",
-    "GPU: um kernel varre a imagem inteira por iteração; é mais lento que o BFS "
-    "por fronteiras em grades grandes, mas serve como baseline de convolução",
-], size=19, bullets=True)
-
-# CUDA architecture
-s = new_slide("Versão CUDA: onde cada etapa roda")
-table(s, [
-    ["Etapa", "CPU", "CUDA"],
-    ["Entrada", "cv::Mat de rótulos e máscaras", "upload uma vez no rebuild"],
-    ["Calor", "filter2D + gradiente conjugado + multigrid", "gpumg + V-cycle nativo CUDA"],
-    ["Campo vetorial", "shift_copy, magnitude, merge", "warpAffine + magnitude + merge GPU"],
-    ["Objetivo", "campo trigonométrico por célula", "kernel CUDA goal_flow"],
-    ["BFS", "busca multi-fonte em CPU", "não implementado"],
-    ["Tropical", "não implementado", "kernel min-plus CUDA"],
-    ["Unidades", "8 rodadas de claim + remap", "kernel CUDA scatter + atomicCAS"],
-    ["Visualização", "textura raylib", "download só quando HEAT/FLOW aparece"],
-], 0.6, 1.5, [2.5, 4.5, 5.1], size=12, row_h=0.44)
-text(s, 0.6, 6.5, 12.1, 0.7, [
-    "CUDA implementa HEAT e TROPICAL; BFS e GREEDY são CPU-only e a combinação "
-    "é rejeitada com erro explícito.",
-    "O benchmark não usa raylib. A visualização baixa o campo para a CPU só "
-    "quando HEAT ou FLOW está visível.",
-], size=15, color=MUTED)
-
-s = new_slide("Multigrid nativo no GPU: biblioteca gpumg")
-text(s, 0.6, 1.45, 12.1, 5.6, [
-    "Biblioteca separada gpumg, sem depender de OpenCV internamente",
-    "A hierarquia 1000 → 500 → … → 4 é construída uma vez e enviada ao GPU",
-    "Aplicação do operador: um kernel lê os 9 coeficientes e os 8 vizinhos",
-    "Suavização e residual: um kernel por sweep, sem warpAffine nem remap",
-    "Restrição e prolongamento: kernels diretos por coordenadas",
-    "Nível grosso: 40 sweeps dentro de um único bloco com memória compartilhada",
-    "gradiente conjugado usa o mesmo operador fundido; axpy, scale_add e dot também são nativos",
-    "Correção: campo GPU difere do CPU por menos de 6e-4 nos testes",
-], size=16, bullets=True)
-
-s = new_slide("Por que este problema é processamento de imagem")
-flow_boxes(s, [
-    ["Imagem", "matriz esparsa"],
-    ["Filtro", "difusão 3 x 3"],
-    ["Limiar", "máscaras"],
-    ["Álgebra", "ponto a ponto"],
-    ["Gradiente", "magnitude"],
-    ["Scatter", "coordenadas"],
-], 1.9)
-text(s, 0.6, 3.9, 12.1, 3.0, [
-    "A posição de uma unidade não é uma lista: é o índice de um pixel com valor 1",
-    "O calor, o gradiente e as máscaras são todos mapas de intensidade; a "
-    "composição desses mapas é o algoritmo de navegação",
-    "Filtros, thresholds, multiplicações, divisões, magnitude, merge e remap são "
-    "operações clássicas de imagem com implementações otimizadas em CPU e CUDA",
-    "O kernel de scatter é a extensão natural do remap para o caso em que cada "
-    "unidade reivindica um destino e a saída precisa conservar massa e ocupação",
-], size=19, bullets=True)
-
-s = new_slide("Resultados: CPU x CUDA (hyperfine)")
-text(s, 0.6, 1.3, 12.1, 0.8, [
-    "2 execuções por caso; tempo médio total. GPU: driver do host + runtime CUDA 13.0.",
-], size=17, color=MUTED)
-table(s, [
-    ["Grade / quadros", "Modo", "CPU", "CUDA", "Comparação"],
-    ["400 x 400 / 20", "heat", "1,00 – 1,22 s", "0,48 s", "GPU 2,1 – 2,5× mais rápida"],
-    ["400 x 400 / 20", "BFS", "0,51 – 0,57 s", "—", "CPU-only"],
-    ["1000 x 1000 / 10", "heat", "5,13 – 5,78 s", "0,81 – 0,83 s", "GPU 6,2 – 7,1× mais rápida"],
-    ["1000 x 1000 / 10", "BFS", "2,58 – 3,28 s", "—", "CPU-only"],
-], 0.6, 2.1, [2.3, 1.4, 2.2, 2.2, 4.0], size=15, row_h=0.55)
-text(s, 0.6, 5.45, 12.1, 1.8, [
-    "O multigrid nativo removeu o overhead que tornava o heat GPU lento.",
-    "Agora heat é o modo GPU mais rápido nas duas grades; o tempo quase não "
-    "cresce com o número de unidades (até 50.000).",
-    "BFS permanece CPU-only; tropical convolution permanece CUDA-only.",
-    "O benchmark não usa raylib; greedy também permanece CPU-only.",
-], size=16, bullets=True)
-
-# 15. Tabela de efeitos
-s = new_slide("Como cada operação aparece na simulação")
-table(s, [
-    ["Operação", "Imagem que produz", "O que as unidades fazem com ela"],
-    ["1 Limiar", "máscaras: caminhável, objetivo, parede, unidade",
-     "unidades nunca contam como objetivo; a máscara de parede alimenta a etapa 4"],
-    ["2 Difusão de calor", "campo alto perto do objetivo, zero nas paredes",
-     "cada célula recebe um valor que cai com a distância do objetivo"],
-    ["3 Sobel X / Y", "vetor de comprimento unitário por célula",
-     "cada unidade conhece a direção de subida, rumo ao objetivo"],
-    ["4 Máscara de parede", "vetores zero nas paredes",
-     "nenhuma unidade é movida para dentro de uma parede"],
-    ["5 Remap", "novas posições para cada unidade",
-     "unidades se movem no máximo uma célula por eixo por quadro, ao longo dos vetores"],
-], 0.6, 1.5, [2.6, 4.4, 5.1], size=16, row_h=0.8)
-
-# 16. Render da simulação
-s = new_slide("O que a simulação mostra (render real)")
-text(s, 0.6, 1.35, 12.1, 0.8, [
-    "Unidades (vermelho) começam à esquerda e vão em direção ao objetivo "
-    "(quadrado azul, borda direita). Em 9 s (quadro 217) elas estão numa faixa no "
-    "centro-inferior; provavelmente presas em um mínimo local",
-], size=18)
-for k, (name, cap) in enumerate([("none_t0", "0 s"), ("none_t6", "6 s"),
-                                  ("none_t9", "9 s")]):
-    picture(s, real(name), 0.6 + k * 4.1, 2.45, 3.8, 4.4, cap)
-
-prs.save(OUT)
-print(OUT, len(prs.slides))
+deck.save(OUT)
+print(OUT)

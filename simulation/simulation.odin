@@ -1,7 +1,7 @@
 package simulation
 
 import "core:math"
-import "procimg:fields/heat"
+import heat_field "procimg:fields/heat"
 import heatmethod "procimg:fields/heatmethod"
 import "procimg:maps"
 import "procimg:nav"
@@ -24,6 +24,7 @@ HEAT_STEADY_MAX_ITER :: 10
 HEAT_STEADY_TOL      :: f32(1e-1)
 HEAT_RATE            :: 0.8
 HEAT_DECAY           :: f32(1e-4)
+HEAT_STENCIL_SWEEPS  :: #config(HEAT_STENCIL_SWEEPS, 128)
 CAVERN_UNIT_SPACING  :: f32(0.35) // Preference for less crowded forward steps.
 GOAL_COUNT           :: 10
 SPAWN_FRACTION       :: 1.0
@@ -48,7 +49,9 @@ VISUALIZATIONS  :: [?]Visualization{.NONE, .HEAT, .FLOW, .TERRAIN}
 Simulation :: struct {
     generation:  u64,
     dims:        [2]int,
-    heat:        heat.HeatSolver,
+    heat:        heat_field.HeatSolver,
+    stencil_heat: heat_field.Stencil_Potential,
+    fft_heat:    heat_field.FFT_Potential,
     hm:          heatmethod.HeatMethodSolver,
     heat_method_spacing: f32,
     movement:    Movement,
@@ -63,6 +66,7 @@ Simulation :: struct {
     map_img:     rl.Image,
     map_tex:     rl.Texture2D,
     map_gray:    []u8,
+    preset:      maps.Preset,
     heat_img:    rl.Image,
     heat_tex:    rl.Texture2D,
     terrain_img: rl.Image,
@@ -73,11 +77,12 @@ Simulation :: struct {
     goal_queue:  cv.Mat(i32),
 }
 
-make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT) -> Simulation {
+make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT, preset: maps.Preset = .CAVERNS) -> Simulation {
     s := Simulation {
         dims        = dims,
         generation  = generation,
         movement    = movement,
+        preset      = preset,
         heat_img    = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         map_img     = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         terrain_img = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLANK),
@@ -96,19 +101,12 @@ make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT) -> Simul
 reset :: proc(s: ^Simulation) {
     seed := SEED + s.generation
     s.map_gray = nil
-    maps.cellular_automata(&s.navmap, s.dims, seed, &s.automata)
+    maps.generate(&s.navmap, s.dims, seed, &s.automata, s.preset)
     rebuild(s)
 }
 
 rebuild :: proc(s: ^Simulation) {
     seed := SEED + s.generation
-    if s.movement == .HEAT || s.movement == .TROPICAL {
-        heat.init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
-    }
-    if s.movement == .HEAT_METHOD {
-        s.heat_method_spacing = s.map_gray == nil ? CAVERN_UNIT_SPACING : 0
-        heatmethod.init(&s.hm, s.navmap)
-    }
     units_comb_filter(&s.units, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
     cv.realloc(&s.goal_dist, s.dims[1], s.dims[0])
     cv.realloc(&s.goal_queue, s.dims[1], s.dims[0])
@@ -128,20 +126,38 @@ rebuild :: proc(s: ^Simulation) {
     }
     s.rng_state = seed
     cv.realloc(&s.units_next, int(s.units.rows), int(s.units.cols))
+    prepare_fields(s)
+    map_texture_update(s)
+}
+
+// Also used by the presentation runner after placing a fixed scene.
+prepare_fields :: proc(s: ^Simulation) {
+    w, h := s.dims[0], s.dims[1]
     switch s.movement {
-    case .HEAT, .TROPICAL:
-        heat.solve(&s.heat, &s.goal)
-        nav.flow_init(&s.flow, s.navmap)
-        nav.update(&s.flow, s.heat.field)
+    case .HEAT:
+        heat_field.init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    case .HEAT_STENCIL:
+        heat_field.stencil_potential_init(&s.stencil_heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    case .HEAT_FFT:
+        heat_field.fft_potential_init(&s.fft_heat, w, h, HEAT_RATE, HEAT_DECAY)
     case .HEAT_METHOD:
-        heatmethod.solve(&s.hm, &s.goal)
-        nav.flow_init(&s.flow, s.navmap)
-        nav.update(&s.flow, s.hm.field)
-    case .BFS, .GREEDY:
+        s.heat_method_spacing = s.map_gray == nil && s.preset == .CAVERNS ? CAVERN_UNIT_SPACING : 0
+        heatmethod.init(&s.hm, s.navmap)
+    case .BFS:
+        cv.realloc(&s.heat.field, h, w)
+    case .GREEDY:
+    case .TROPICAL:
+        assert(false, "tropical is CUDA-only")
     }
     pipeline_setup(s)
-
-    map_texture_update(s)
+    if s.movement == .GREEDY do return
+    nav.flow_init(&s.flow, s.navmap)
+    if s.movement == .HEAT {
+        heat_field.solve(&s.heat, &s.goal)
+    } else {
+        pipeline_heat(s)
+    }
+    pipeline_flow(s)
 }
 
 load_map :: proc(s: ^Simulation, img: cv.Mat(u8)) {
@@ -293,12 +309,9 @@ step :: proc(s: ^Simulation, dt: f32) {
 }
 
 update_heat :: proc(s: ^Simulation) {
-    if s.movement == .HEAT_METHOD {
-        view := heat.HeatSolver{navmap = s.navmap, field = s.hm.field}
-        heat.update_texture(s.heat_tex, &s.heat_img, &view)
-        return
-    }
-    heat.update_texture(s.heat_tex, &s.heat_img, &s.heat)
+    if s.movement == .GREEDY do return
+    view := heat_field.HeatSolver{navmap = s.navmap, field = potential(s)}
+    heat_field.update_texture(s.heat_tex, &s.heat_img, &view)
 }
 
 draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) {

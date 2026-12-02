@@ -4,13 +4,13 @@ import rl "vendor:raylib"
 import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
 
-update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver) {
+update_texture_field :: proc(tex: rl.Texture2D, img: ^rl.Image, field, navmap: cuda.GpuMat, w, h: int) {
     field_cpu: cv.Mat(f32)
     navmap_cpu: cv.Mat(f32)
-    cv.realloc(&field_cpu, s.h, s.w)
-    cv.realloc(&navmap_cpu, s.h, s.w)
-    cuda.gpu_mat_download(s.field, &field_cpu)
-    cuda.gpu_mat_download(s.navmap, &navmap_cpu)
+    cv.realloc(&field_cpu, h, w)
+    cv.realloc(&navmap_cpu, h, w)
+    cuda.gpu_mat_download(field, &field_cpu)
+    cuda.gpu_mat_download(navmap, &navmap_cpu)
 
     max_u: f32
     for value in cv.pixels(field_cpu) {
@@ -19,11 +19,9 @@ update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver) {
     inv_max := 1 / max(max_u, f32(1e-6))
 
     pixels := cast([^]rl.Color)img.data
-    width := s.w
-    height := s.h
-    for y in 0..<height {
-        for x in 0..<width {
-            index := x + y * width
+    for y in 0..<h {
+        for x in 0..<w {
+            index := x + y * w
             if cv.at(&navmap_cpu, x, y)^ <= 0 {
                 pixels[index] = {0, 0, 0, 0}
             } else {
@@ -33,6 +31,10 @@ update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver) {
     }
 
     rl.UpdateTexture(tex, img.data)
+}
+
+update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver) {
+    update_texture_field(tex, img, s.field, s.navmap, s.w, s.h)
 }
 
 heat_color :: proc(t: f32) -> rl.Color {
