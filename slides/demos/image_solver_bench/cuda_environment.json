@@ -1,0 +1,7 @@
+{
+  "device": "NVIDIA GeForce GTX 1650",
+  "cupy": "14.2.0",
+  "runtime": "13.2",
+  "driver_api": "13.5",
+  "cufft": "12.0"
+}
