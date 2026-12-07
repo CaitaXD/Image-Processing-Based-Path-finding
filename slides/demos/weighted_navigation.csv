@@ -1,0 +1,13 @@
+method,backend,map,grid,samples,warmups,median_ms,p95_ms
+heat-method,CPU,swamp,64,3,1,1.355023,1.488967
+wavefront-ponderado,CPU,swamp,64,3,1,0.935851,0.976864
+heat-method,CUDA,swamp,64,3,1,5.164304,5.396241
+wavefront-ponderado,CUDA,swamp,64,3,1,1.343152,1.344137
+heat-method,CPU,swamp,256,3,1,29.038535,29.469093
+wavefront-ponderado,CPU,swamp,256,3,1,53.029751,53.144644
+heat-method,CUDA,swamp,256,3,1,21.478635,21.576086
+wavefront-ponderado,CUDA,swamp,256,3,1,7.662432,7.793474
+heat-method,CPU,swamp,1024,3,1,1064.218235,1490.169300
+wavefront-ponderado,CPU,swamp,1024,3,1,4464.298461,4561.613863
+heat-method,CUDA,swamp,1024,3,1,147.687289,149.609967
+wavefront-ponderado,CUDA,swamp,1024,3,1,237.823361,238.204674

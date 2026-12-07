@@ -46,13 +46,11 @@ main :: proc() {
 	}
 
 	movement := sim.Movement.HEAT
-	if MOVEMENT == "bfs" {
-		movement = .BFS
+	if MOVEMENT == "wavefront" || MOVEMENT == "bfs" || MOVEMENT == "tropical" {
+		movement = .WAVEFRONT
 	} else if MOVEMENT == "greedy" {
 		movement = .GREEDY
-	} else if MOVEMENT == "tropical" {
-		movement = .TROPICAL
-	}
+		}
 
 	if cuda {
 		result := sim_cuda.run_bench(sim_cuda.Movement(movement), units, frames, warmup)

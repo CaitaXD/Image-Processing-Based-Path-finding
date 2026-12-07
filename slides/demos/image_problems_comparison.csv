@@ -1,0 +1,31 @@
+problem,method,grid,samples,warmups,median_ms,note
+denoise_diffusion,kernel_3x3_explicit,64,3,1,6.386226999893552,128 passes
+denoise_diffusion,fft_gaussian,64,3,1,0.2971989997604396,sigma=3 FFT
+denoise_diffusion,equilibrium_blur_cpu,64,3,1,137.270068,measured equilibrium blur
+denoise_diffusion,equilibrium_blur_cuda,64,3,1,228.399798,measured equilibrium blur
+denoise_diffusion,pde_pcg_cpu,64,3,1,2.189448,measured PCG diagonal
+denoise_diffusion,pde_pcg_cuda,64,3,1,6.506572,measured PCG diagonal
+poisson_reconstruction,fft_poisson_box,64,3,1,0.570115000300575,FFT periodic/box
+poisson_reconstruction,jacobi_kernel_iterations,64,3,1,83.15986199886538,2000 Jacobi sweeps
+inpainting_masked_poisson,jacobi_kernel_iterations,64,3,1,72.97349300279166,"2000 Jacobi sweeps, mask blocks FFT"
+inpainting_masked_poisson,fft_poisson_box,64,3,1,nan,N/A: máscara irregular quebra FFT global
+denoise_diffusion,kernel_3x3_explicit,256,3,1,20.812498001760105,128 passes
+denoise_diffusion,fft_gaussian,256,3,1,4.083951000211528,sigma=3 FFT
+denoise_diffusion,equilibrium_blur_cpu,256,3,1,1531.4506,measured equilibrium blur
+denoise_diffusion,equilibrium_blur_cuda,256,3,1,584.147528,measured equilibrium blur
+denoise_diffusion,pde_pcg_cpu,256,3,1,58.127377,measured PCG diagonal
+denoise_diffusion,pde_pcg_cuda,256,3,1,23.564609,measured PCG diagonal
+poisson_reconstruction,fft_poisson_box,256,3,1,8.301502999529475,FFT periodic/box
+poisson_reconstruction,jacobi_kernel_iterations,256,3,1,445.40184600191424,2000 Jacobi sweeps
+inpainting_masked_poisson,jacobi_kernel_iterations,256,3,1,433.7125290003314,"2000 Jacobi sweeps, mask blocks FFT"
+inpainting_masked_poisson,fft_poisson_box,256,3,1,nan,N/A: máscara irregular quebra FFT global
+denoise_diffusion,kernel_3x3_explicit,1024,3,1,1080.8773370008566,128 passes
+denoise_diffusion,fft_gaussian,1024,3,1,128.26764700002968,sigma=3 FFT
+denoise_diffusion,equilibrium_blur_cpu,1024,3,1,64928.150883,measured equilibrium blur
+denoise_diffusion,equilibrium_blur_cuda,1024,3,1,6191.391017,measured equilibrium blur
+denoise_diffusion,pde_pcg_cpu,1024,3,1,2375.178532,measured PCG diagonal
+denoise_diffusion,pde_pcg_cuda,1024,3,1,250.290884,measured PCG diagonal
+poisson_reconstruction,fft_poisson_box,1024,3,1,140.3040229997714,FFT periodic/box
+poisson_reconstruction,jacobi_kernel_iterations,1024,3,1,14526.31915999882,2000 Jacobi sweeps
+inpainting_masked_poisson,jacobi_kernel_iterations,1024,3,1,16011.974192999332,"2000 Jacobi sweeps, mask blocks FFT"
+inpainting_masked_poisson,fft_poisson_box,1024,3,1,nan,N/A: máscara irregular quebra FFT global

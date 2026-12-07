@@ -284,7 +284,7 @@ heat_method_reaches_stationary_goal :: proc(t: ^testing.T) {
 }
 
 @(test)
-heat_method_applies_cost_only_to_movement :: proc(t: ^testing.T) {
+heat_method_cost_shapes_both_solves_and_movement :: proc(t: ^testing.T) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	context.allocator = context.temp_allocator
 	w, h := 41, 27
@@ -302,15 +302,15 @@ heat_method_applies_cost_only_to_movement :: proc(t: ^testing.T) {
 	pipeline_heat(&plain)
 	pipeline_heat(&weighted)
 
-	same := true
+	different := false
 	for i in 0..<w*h {
-		if plain.hm.field.data[i] != weighted.hm.field.data[i] ||
-		   plain.hm.diffusion.field.data[i] != weighted.hm.diffusion.field.data[i] {
-			same = false
+		if abs(plain.hm.field.data[i] - weighted.hm.field.data[i]) > 1e-6 ||
+		   abs(plain.hm.diffusion.field.data[i] - weighted.hm.diffusion.field.data[i]) > 1e-6 {
+			different = true
 			break
 		}
 	}
-	testing.expect(t, same, "positive terrain values must not change either solve")
+	testing.expect(t, different, "traversal cost must shape both the diffusion and the Poisson solve")
 	move_units(&plain, &plain.units)
 	move_units(&weighted, &weighted.units)
 	testing.expect(t, plain.units.data[start+1] == 1, "without a penalty, the unit should step straight toward the goal")

@@ -10,8 +10,7 @@ Bench_Result :: struct {
 }
 
 run_bench :: proc(movement: Movement, unit_count: int, frames: int, warmup: int = 5) -> Bench_Result {
-	assert(movement != .TROPICAL, "tropical is CUDA-only")
-	s: Simulation
+		s: Simulation
 
 	setup_start := time.tick_now()
 	pipeline_headless_fill(&s, SEED, unit_count)

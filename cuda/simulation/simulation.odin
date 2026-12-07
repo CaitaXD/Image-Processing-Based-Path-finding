@@ -2,6 +2,7 @@ package simulation_cuda
 
 import "core:math"
 import heat_cuda "procimg:fields/cuda/heat"
+import hm_cuda "procimg:fields/cuda/heatmethod"
 import "procimg:maps"
 import "procimg:nav"
 import nav_cuda "procimg:fields/cuda/nav"
@@ -25,7 +26,7 @@ HEAT_STEADY_MAX_ITER :: 10
 HEAT_STEADY_TOL      :: f32(1e-1)
 HEAT_RATE            :: 0.8
 HEAT_DECAY           :: f32(1e-4)
-HEAT_STENCIL_SWEEPS  :: 128
+HEAT_BLUR_SWEEPS  :: 128
 GOAL_COUNT           :: 10
 SPAWN_FRACTION       :: 1.0
 GOAL_SAMPLES         :: 128
@@ -40,17 +41,23 @@ FLOW_ARROW_HEAD   :: 0.35
 Visualization :: enum {
     NONE,
     HEAT,
+    SOBEL,
+    SOBEL_GX,
+    SOBEL_GY,
     FLOW,
     TERRAIN,
 }
 
-VISUALIZATIONS  :: [?]Visualization{.NONE, .HEAT, .FLOW, .TERRAIN}
+VISUALIZATIONS  :: [?]Visualization{.NONE, .HEAT, .SOBEL, .SOBEL_GX, .SOBEL_GY, .FLOW, .TERRAIN}
 
 Simulation :: struct {
     generation:  u64,
     dims:        [2]int,
     heat:        heat_cuda.HeatSolver,
-    stencil_heat: heat_cuda.StencilSolver,
+    blur_heat:   heat_cuda.BlurSolver,
+    fft_heat:    heat_cuda.FFT_Potential,
+    cap_heat:    heat_cuda.FFT_Capacitance,
+    hm:          hm_cuda.Solver,
     movement:    Movement,
     last_heat_iterations: int,
     flow:        nav_cuda.FlowField,
@@ -75,7 +82,7 @@ Simulation :: struct {
 }
 
 make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT, preset: maps.Preset = .CAVERNS) -> Simulation {
-    assert(movement == .HEAT || movement == .TROPICAL || movement == .HEAT_STENCIL, "CUDA supports HEAT, HEAT_STENCIL and TROPICAL")
+    assert(movement_supported(movement), "unsupported CUDA movement")
 
     s := Simulation {
         dims        = dims,
@@ -107,12 +114,30 @@ reset :: proc(s: ^Simulation) {
 rebuild :: proc(s: ^Simulation) {
     seed := SEED + s.generation
     pipeline_graph_destroy(s)
-    if s.movement != .GREEDY && s.movement != .HEAT_STENCIL {
+    if s.movement == .HEAT || s.movement == .WAVEFRONT {
         heat_cuda.init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
     }
-    if s.movement == .HEAT_STENCIL {
-        heat_cuda.stencil_init(&s.stencil_heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    if s.movement == .WAVEFRONT_UNIFORM {
+        uniform: cv.Mat(f32)
+        cv.realloc(&uniform, int(s.navmap.rows), int(s.navmap.cols))
+        nav := s.navmap
+        cv.threshold(&nav, &uniform, 0, 1, .BINARY)
+        heat_cuda.init(&s.heat, uniform, HEAT_RATE, HEAT_DECAY)
+        cv.mat_destroy(&uniform)
     }
+    if s.movement == .HEAT_PDE {
+        // Keep only the fine level in diagonal mode.
+        heat_cuda.init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY, coarsest = max(s.dims[0], s.dims[1]))
+    }
+    if s.movement == .HEAT_BLUR {
+        heat_cuda.blur_init(&s.blur_heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    }
+    if s.movement == .HEAT_FFT {
+        heat_cuda.fft_potential_init(&s.fft_heat, s.dims[0], s.dims[1], HEAT_RATE, HEAT_DECAY, &s.navmap)
+    }
+    if s.movement == .HEAT_FFT_CAP do heat_cuda.fft_cap_init(&s.cap_heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    if s.movement == .HEAT_METHOD do hm_cuda.init(&s.hm, s.navmap)
+    if s.movement == .HEAT_METHOD_UNIFORM do hm_cuda.init(&s.hm, s.navmap, respect_cost = false)
     units_cpu: cv.Mat(f32)
     units_comb_filter(&units_cpu, s.navmap, seed, UNIT_COUNT, SPAWN_FRACTION)
     s.units = cuda.gpu_mat_new(i32(s.dims[1]), i32(s.dims[0]), 5)
@@ -137,14 +162,14 @@ rebuild :: proc(s: ^Simulation) {
     s.goal = cuda.gpu_mat_new(i32(s.dims[1]), i32(s.dims[0]), 5)
     cuda.gpu_mat_upload(s.goal, &goal_cpu)
     s.rng_state = seed
-    if s.movement == .HEAT_STENCIL {
-        for _ in 0..<120 do heat_cuda.stencil_step(&s.stencil_heat, s.goal, 4)
+    if s.movement == .HEAT_BLUR {
+        for _ in 0..<120 do heat_cuda.blur_step(&s.blur_heat, s.goal, 4)
         nav_cuda.flow_init(&s.flow, s.navmap)
-        nav_cuda.update(&s.flow, s.stencil_heat.field)
+        nav_cuda.update(&s.flow, s.blur_heat.field)
     } else if s.movement != .GREEDY {
-        heat_cuda.solve_steady_gpu(&s.heat, s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+        pipeline_heat(s)
         nav_cuda.flow_init(&s.flow, s.navmap)
-        nav_cuda.update(&s.flow, s.heat.field)
+        nav_cuda.update(&s.flow, field_gpu(s))
     }
     pipeline_setup(s)
 
@@ -295,28 +320,27 @@ step :: proc(s: ^Simulation, dt: f32) {
 }
 
 update_heat :: proc(s: ^Simulation) {
-    if s.movement == .HEAT_STENCIL {
-        heat_cuda.update_texture_field(s.heat_tex, &s.heat_img, s.stencil_heat.field, s.stencil_heat.navmap, s.stencil_heat.w, s.stencil_heat.h)
-    } else {
-        heat_cuda.update_texture(s.heat_tex, &s.heat_img, &s.heat)
-    }
+    heat_cuda.update_texture_field(s.heat_tex, &s.heat_img, field_gpu(s), navmap_gpu(s), s.dims[0], s.dims[1])
 }
 
 draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) {
     rl.BeginMode2D(camera)
     shown := visualization
-    if s.movement == .GREEDY && (shown == .HEAT || shown == .FLOW) {
+    if s.movement == .GREEDY && (shown == .HEAT || shown == .SOBEL || shown == .SOBEL_GX || shown == .SOBEL_GY || shown == .FLOW) {
         shown = .NONE
     }
     map_tint := rl.WHITE
     if shown == .FLOW {
-        // Dim the board so the colored flow vectors remain the focus.
         map_tint = {150, 150, 150, 255}
     }
-    rl.DrawTextureEx(s.map_tex, {0, 0}, 0, 1, map_tint)
+    if shown != .SOBEL && shown != .SOBEL_GX && shown != .SOBEL_GY {
+        rl.DrawTextureEx(s.map_tex, {0, 0}, 0, 1, map_tint)
+    }
     switch shown {
     case .HEAT:
         rl.DrawTextureEx(s.heat_tex, {0, 0}, 0, 1, rl.WHITE)
+    case .SOBEL, .SOBEL_GX, .SOBEL_GY:
+        // CPU-only visualization; no GPU sobel texture.
     case .FLOW:
         draw_flow_field(s, camera)
     case .TERRAIN:

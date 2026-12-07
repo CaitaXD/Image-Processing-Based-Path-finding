@@ -43,9 +43,9 @@ printf 'command,setup_s,frame_ms,mass\n' > "$CSV"
 if [ -n "${BENCH_MODES:-}" ]; then
   read -r -a MODES <<< "$BENCH_MODES"
 elif [ "$CUDA" = "1" ]; then
-  MODES=(heat tropical)
+  MODES=(heat wavefront)
 else
-  MODES=(heat bfs greedy)
+  MODES=(heat wavefront greedy)
 fi
 
 for config in "${CONFIGS[@]}"; do

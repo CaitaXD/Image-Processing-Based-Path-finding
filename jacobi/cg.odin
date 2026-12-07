@@ -41,10 +41,15 @@ cg_solve :: proc(mg: ^multigrid.Multigrid, kernels: []stencil.Kernel, ws: []Work
     prev_rz: f32 = 0
     for iter in 0..<iters {
         if tol > 0 && cg_dot(r, r) <= threshold do return iter
-        copy(cv.pixels(&ws[0].b), r)
-        zero(ws, 0)
-        Cycle(mg, kernels, ws, config, 0)
         z := cv.pixels(&ws[0].x)
+        if config.preconditioner == .Diagonal {
+            inv := ws[0].inv_diag.data
+            for i in 0..<len(z) do z[i] = inv[i] * r[i]
+        } else {
+            copy(cv.pixels(&ws[0].b), r)
+            zero(ws, 0)
+            Cycle(mg, kernels, ws, config, 0)
+        }
         rz := cg_dot(r, z)
         if !(rz > 0) do return iter
         // The first direction is already in the preconditioner workspace.

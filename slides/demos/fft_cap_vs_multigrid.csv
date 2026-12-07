@@ -1,0 +1,4 @@
+grid,fft_capacitance_matrix_free_cpu_ms,fft_capacitance_matrix_free_cuda_ms,multigrid_cpu_ms,multigrid_cuda_ms,pcg_diag_cpu_ms,pcg_diag_cuda_ms,cap_iters,mg_iters_cpu,mg_iters_cuda,cap_residual,mg_residual_cpu,mg_residual_cuda,note
+64x64,17.86,32.53,1.11,1.74,2.19,6.51,304,22,22,2.8045971e-05,0.00089837988,0.00089768203,capacitância=solve no domínio com faces (medido fdct_capacitance_comparison.csv); MG/PCG=equilíbrio campo caverns (pcg_comparison/field_scaling).
+256x256,601.63,120.48,26.12,9.17,58.13,23.56,459,35,35,1.8247022e-05,0.00093204004,0.00094222234,capacitância=solve no domínio com faces (medido fdct_capacitance_comparison.csv); MG/PCG=equilíbrio campo caverns (pcg_comparison/field_scaling).
+1024x1024,14727.22,1494.8,979.53,97.31,2375.18,250.29,476,32,32,1.1410698e-05,0.00082823881,0.00079905157,capacitância=solve no domínio com faces (medido fdct_capacitance_comparison.csv); MG/PCG=equilíbrio campo caverns (pcg_comparison/field_scaling).

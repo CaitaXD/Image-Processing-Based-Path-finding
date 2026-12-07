@@ -20,13 +20,15 @@ HeatSolver :: struct {
     coverage:      cuda.GpuMat,
     inv_sqrt:      cuda.GpuMat,
     inv_sqrt_safe: cuda.GpuMat,
-    diffuse_input: cuda.GpuMat,
+    diffuse_input, diffuse_apply: cuda.GpuMat,
     rhs, solution: cuda.GpuMat,
 
     inv_sqrt_cpu: cv.Mat(f32),
     kernel_cpu:   cv.Mat(f32),
+    navmap_cpu:   cv.Mat(f32),
     filter:       cuda.Filter,
 
+    rate:         f32,
     decay:        f32,
 }
 
@@ -46,10 +48,10 @@ kernel_init :: proc(k: ^cv.Mat(f32), rate, decay: f32, allocator := context.allo
     copy(k.data[:9], values[:])
 }
 
-init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) {
+init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator, coarsest := 16) {
     destroy(s)
+    s.rate = rate
     s.decay = decay
-    keep := 1.0 - clamp(decay, 0.0, 1.0)
 
     w := int(navmap.cols)
     h := int(navmap.rows)
@@ -58,9 +60,8 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     kernel_init(&s.kernel_cpu, rate, decay, allocator)
 
     navmap_cpu := navmap
-    coverage_cpu: cv.Mat(f32)
-    cv.realloc(&coverage_cpu, h, w, allocator)
-    defer cv.mat_destroy(&coverage_cpu)
+    cv.realloc(&s.navmap_cpu, h, w, allocator)
+    copy(s.navmap_cpu.data[:w*h], navmap_cpu.data[:w*h])
     cv.realloc(&s.inv_sqrt_cpu, h, w, allocator)
 
     s.filter = cuda.gpu_create_linear_filter(5, 5, &s.kernel_cpu, -1, -1, 0)
@@ -71,33 +72,24 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     s.coverage = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.inv_sqrt = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.diffuse_input = cuda.gpu_mat_new(i32(h), i32(w), 5)
+    s.diffuse_apply = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.rhs = cuda.gpu_mat_new(i32(h), i32(w), 5)
     s.solution = cuda.gpu_mat_new(i32(h), i32(w), 5)
 
     cuda.gpu_mat_upload(s.navmap, &navmap_cpu)
 
-    // SPD normalization on binary walkability
+    // Traversal cost is carried by the stencil coefficients (A = decay*I +
+    // arm*L_w). The diagonal scaling is now only a walkability mask.
     mask_cpu: cv.Mat(f32)
     cv.realloc(&mask_cpu, h, w, allocator)
     defer cv.mat_destroy(&mask_cpu)
     for i in 0..<w*h {
         mask_cpu.data[i] = navmap_cpu.data[i] > 0 ? 1 : 0
+        s.inv_sqrt_cpu.data[i] = mask_cpu.data[i]
     }
     cuda.gpu_mat_upload(s.walkable, &mask_cpu)
-    cuda.gpu_filter_apply(s.filter, s.walkable, s.coverage)
-    cuda.gpu_mat_convertTo(&s.coverage, &s.coverage, 5, f64(1 / max(keep, f32(1e-6))), 0)
+    cuda.gpu_mat_setTo(&s.coverage, 0)
     cuda.gpu_mat_setTo(&s.field, 0)
-
-    cuda.gpu_mat_download(s.coverage, &coverage_cpu)
-    for i in 0..<w*h {
-        s.inv_sqrt_cpu.data[i] = 0
-        if navmap_cpu.data[i] > 0 {
-            d0 := coverage_cpu.data[i]
-            if d0 > 0 {
-                s.inv_sqrt_cpu.data[i] = 1 / math.sqrt(d0)
-            }
-        }
-    }
     cuda.gpu_mat_upload(s.inv_sqrt, &s.inv_sqrt_cpu)
 
     inv_safe_cpu: cv.Mat(f32)
@@ -114,7 +106,7 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     cv.realloc(&fine.active, h, w, allocator)
     for k in 0..<9 { cv.realloc(&fine.coef[k], h, w, allocator) }
     mg_fill_fine(s, &fine)
-    mg.init(&s.stencil, &fine, w, h, allocator)
+    mg.init(&s.stencil, &fine, w, h, allocator, coarsest)
     // destroy fine (data copied inside init)
     for k in 0..<9 { if fine.coef[k].data != nil do cv.mat_destroy(&fine.coef[k]) }
     if fine.active.data != nil do cv.mat_destroy(&fine.active)
@@ -133,19 +125,19 @@ destroy :: proc(s: ^HeatSolver) {
     jacobi.workspace_destroy(&s.jacobi)
     mg.destroy(&s.stencil)
     mats := [?]cuda.GpuMat{s.navmap, s.walkable, s.field, s.coverage, s.inv_sqrt, s.inv_sqrt_safe,
-                          s.diffuse_input, s.rhs, s.solution}
+                          s.diffuse_input, s.diffuse_apply, s.rhs, s.solution}
     for m in mats do cuda.gpu_mat_destroy(m)
     cuda.gpu_filter_destroy(s.filter)
     cv.mat_destroy(&s.inv_sqrt_cpu)
     cv.mat_destroy(&s.kernel_cpu)
+    cv.mat_destroy(&s.navmap_cpu)
     s^ = {}
 }
 
 // heat-specific fine operator construction
 @(private)
 mg_fill_fine :: proc(s: ^HeatSolver, f: ^cpush.Kernel) {
-    cpush.load_weights(f, s.kernel_cpu.data[:9])
-    cpush.diag_scale(f, s.inv_sqrt_cpu.data[:s.w*s.h])
+    cpush.load_weighted(f, s.navmap_cpu.data[:s.w*s.h], s.rate, s.decay)
 }
 
 solver :: proc(navmap: cv.Mat(f32), rate, decay: f32, allocator := context.allocator) -> (s: HeatSolver, err: runtime.Allocator_Error) #optional_allocator_error {
@@ -222,10 +214,13 @@ seed_source :: proc(s: ^HeatSolver, source: cv.Mat(f32)) {
 
 @(private)
 diffuse :: proc(s: ^HeatSolver) {
-    cuda.gpu_mat_copyTo(&s.field, &s.diffuse_input)
-    cuda.gpu_filter_apply(s.filter, s.diffuse_input, s.field)
-    cuda.gpu_mat_divide(&s.field, &s.coverage, &s.field, 1)
-    cuda.gpu_mat_multiply(&s.field, &s.walkable, &s.field, 1)
+    // H_(k+1) = H_k - A H_k, with A the same weighted operator used by the
+    // steady solve. diffuse_input is free here: step uploads the source into
+    // it only after diffuse returns.
+    cuda.gpu_mat_copyTo(&s.field, &s.diffuse_apply)
+    mg.apply(&s.stencil.levels[0], s.diffuse_apply, s.diffuse_input, nil)
+    cuda.gpu_mat_multiply(&s.diffuse_input, &s.diffuse_input, &s.diffuse_input, -1)
+    cuda.gpu_mat_add(&s.diffuse_apply, &s.diffuse_input, &s.field)
 }
 
 @(private)
@@ -257,9 +252,11 @@ solve_steady :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), max_iter := 5000, tol
     return solve_steady_gpu(s, s.diffuse_input, max_iter, tol)
 }
 
-solve_steady_gpu :: proc(s: ^HeatSolver, source: cuda.GpuMat, max_iter := 5000, tol := f32(1e-2)) -> int {
+solve_steady_gpu :: proc(s: ^HeatSolver, source: cuda.GpuMat, max_iter := 5000, tol := f32(1e-2),
+    w_cycle := false, diagonal := false,
+) -> int {
     transform_inputs(s, source, nil)
-    iters := jacobi.solve(&s.stencil, &s.jacobi, s.rhs, s.solution, max_iter, tol)
+    iters := jacobi.solve(&s.stencil, &s.jacobi, s.rhs, s.solution, max_iter, tol, w_cycle, diagonal)
     capture_finalize(s, nil)
     return iters
 }
@@ -267,6 +264,7 @@ solve_steady_gpu :: proc(s: ^HeatSolver, source: cuda.GpuMat, max_iter := 5000, 
 @(private)
 transform_inputs :: proc(s: ^HeatSolver, source: cuda.GpuMat, stream: rawptr) {
     src := source
+
     cuda.gpu_mat_divide(&src, &s.inv_sqrt_safe, &s.rhs, 1, stream)
     cuda.gpu_mat_divide(&s.field, &s.inv_sqrt_safe, &s.solution, 1, stream)
 }

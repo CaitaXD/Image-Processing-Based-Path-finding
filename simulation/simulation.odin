@@ -24,7 +24,7 @@ HEAT_STEADY_MAX_ITER :: 10
 HEAT_STEADY_TOL      :: f32(1e-1)
 HEAT_RATE            :: 0.8
 HEAT_DECAY           :: f32(1e-4)
-HEAT_STENCIL_SWEEPS  :: #config(HEAT_STENCIL_SWEEPS, 128)
+HEAT_BLUR_SWEEPS  :: #config(HEAT_BLUR_SWEEPS, 128)
 CAVERN_UNIT_SPACING  :: f32(0.35) // Preference for less crowded forward steps.
 GOAL_COUNT           :: 10
 SPAWN_FRACTION       :: 1.0
@@ -40,18 +40,22 @@ FLOW_ARROW_HEAD   :: 0.35
 Visualization :: enum {
     NONE,
     HEAT,
+    SOBEL,
+    SOBEL_GX,
+    SOBEL_GY,
     FLOW,
     TERRAIN,
 }
 
-VISUALIZATIONS  :: [?]Visualization{.NONE, .HEAT, .FLOW, .TERRAIN}
+VISUALIZATIONS  :: [?]Visualization{.NONE, .HEAT, .SOBEL, .FLOW, .TERRAIN}
 
 Simulation :: struct {
     generation:  u64,
     dims:        [2]int,
     heat:        heat_field.HeatSolver,
-    stencil_heat: heat_field.Stencil_Potential,
+    blur_heat: heat_field.Blur_Potential,
     fft_heat:    heat_field.FFT_Potential,
+    fft_cap_heat: heat_field.FFT_Capacitance,
     hm:          heatmethod.HeatMethodSolver,
     heat_method_spacing: f32,
     movement:    Movement,
@@ -69,6 +73,8 @@ Simulation :: struct {
     preset:      maps.Preset,
     heat_img:    rl.Image,
     heat_tex:    rl.Texture2D,
+    sobel_img:   rl.Image,
+    sobel_tex:   rl.Texture2D,
     terrain_img: rl.Image,
     terrain_tex: rl.Texture2D,
     pipe:        ^Pipeline,
@@ -85,12 +91,15 @@ make :: proc(dims: [2]int, generation: u64, movement: Movement = .HEAT, preset: 
         preset      = preset,
         heat_img    = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         map_img     = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
+        sobel_img   = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLACK),
         terrain_img = rl.GenImageColor(cast(i32)dims[0], cast(i32)dims[1], rl.BLANK),
     }
     s.heat_tex = rl.LoadTextureFromImage(s.heat_img)
     rl.SetTextureFilter(s.heat_tex, .BILINEAR)
     s.map_tex = rl.LoadTextureFromImage(s.map_img)
     rl.SetTextureFilter(s.map_tex, .POINT)
+    s.sobel_tex = rl.LoadTextureFromImage(s.sobel_img)
+    rl.SetTextureFilter(s.sobel_tex, .BILINEAR)
     s.terrain_tex = rl.LoadTextureFromImage(s.terrain_img)
     rl.SetTextureFilter(s.terrain_tex, .POINT)
 
@@ -134,20 +143,23 @@ rebuild :: proc(s: ^Simulation) {
 prepare_fields :: proc(s: ^Simulation) {
     w, h := s.dims[0], s.dims[1]
     switch s.movement {
-    case .HEAT:
+    case .HEAT, .HEAT_PDE:
         heat_field.init(&s.heat, s.navmap, HEAT_RATE, HEAT_DECAY)
-    case .HEAT_STENCIL:
-        heat_field.stencil_potential_init(&s.stencil_heat, s.navmap, HEAT_RATE, HEAT_DECAY)
+    case .HEAT_BLUR:
+        heat_field.blur_potential_init(&s.blur_heat, s.navmap, HEAT_RATE, HEAT_DECAY)
     case .HEAT_FFT:
         heat_field.fft_potential_init(&s.fft_heat, w, h, HEAT_RATE, HEAT_DECAY)
+    case .HEAT_FFT_CAP:
+        heat_field.fft_cap_init(&s.fft_cap_heat, s.navmap, HEAT_RATE, HEAT_DECAY)
     case .HEAT_METHOD:
         s.heat_method_spacing = s.map_gray == nil && s.preset == .CAVERNS ? CAVERN_UNIT_SPACING : 0
         heatmethod.init(&s.hm, s.navmap)
-    case .BFS:
+    case .HEAT_METHOD_UNIFORM:
+        s.heat_method_spacing = s.map_gray == nil && s.preset == .CAVERNS ? CAVERN_UNIT_SPACING : 0
+        heatmethod.init(&s.hm, s.navmap, respect_cost = false)
+    case .WAVEFRONT, .WAVEFRONT_UNIFORM:
         cv.realloc(&s.heat.field, h, w)
     case .GREEDY:
-    case .TROPICAL:
-        assert(false, "tropical is CUDA-only")
     }
     pipeline_setup(s)
     if s.movement == .GREEDY do return
@@ -308,27 +320,84 @@ step :: proc(s: ^Simulation, dt: f32) {
     pipeline_step(s)
 }
 
-update_heat :: proc(s: ^Simulation) {
+update_heat :: proc(s: ^Simulation, fixed_max: f32 = 0) {
     if s.movement == .GREEDY do return
     view := heat_field.HeatSolver{navmap = s.navmap, field = potential(s)}
-    heat_field.update_texture(s.heat_tex, &s.heat_img, &view)
+    heat_field.update_texture(s.heat_tex, &s.heat_img, &view, fixed_max)
+}
+
+SobelComponent :: enum { MAG, GX, GY }
+
+update_sobel :: proc(s: ^Simulation, fixed_max: f32 = 0, gamma: f32 = 1, component: SobelComponent = .MAG) {
+    if s.movement == .GREEDY do return
+    field := potential(s)
+    w := int(s.navmap.cols)
+    h := int(s.navmap.rows)
+    max_mag := fixed_max
+    mag_for :: proc(gx, gy: f32, component: SobelComponent) -> f32 {
+        switch component {
+        case .MAG: return abs(gx) + abs(gy)
+        case .GX:  return abs(gx)
+        case .GY:  return abs(gy)
+        }
+        return abs(gx) + abs(gy)
+    }
+    if max_mag <= 0 {
+        for y in 1 ..< h - 1 {
+            for x in 1 ..< w - 1 {
+                i := x + y * w
+                if s.navmap.data[i] <= 0 do continue
+                gx := -field.data[(x - 1) + (y - 1) * w] - 2 * field.data[(x - 1) + y * w] - field.data[(x - 1) + (y + 1) * w] +
+                       field.data[(x + 1) + (y - 1) * w] + 2 * field.data[(x + 1) + y * w] + field.data[(x + 1) + (y + 1) * w]
+                gy := -field.data[(x - 1) + (y - 1) * w] - 2 * field.data[x + (y - 1) * w] - field.data[(x + 1) + (y - 1) * w] +
+                       field.data[(x - 1) + (y + 1) * w] + 2 * field.data[x + (y + 1) * w] + field.data[(x + 1) + (y + 1) * w]
+                m := mag_for(gx, gy, component)
+                if m > max_mag do max_mag = m
+            }
+        }
+    }
+    inv := f32(1) / max(max_mag, f32(1e-6))
+    pixels := cast([^]rl.Color)s.sobel_img.data
+    for y in 0 ..< h {
+        for x in 0 ..< w {
+            i := x + y * w
+            if s.navmap.data[i] <= 0 || x == 0 || y == 0 || x == w - 1 || y == h - 1 {
+                pixels[i] = {0, 0, 0, 0}
+                continue
+            }
+            gx := -field.data[(x - 1) + (y - 1) * w] - 2 * field.data[(x - 1) + y * w] - field.data[(x - 1) + (y + 1) * w] +
+                   field.data[(x + 1) + (y - 1) * w] + 2 * field.data[(x + 1) + y * w] + field.data[(x + 1) + (y + 1) * w]
+            gy := -field.data[(x - 1) + (y - 1) * w] - 2 * field.data[x + (y - 1) * w] - field.data[(x + 1) + (y - 1) * w] +
+                       field.data[(x - 1) + (y + 1) * w] + 2 * field.data[x + (y + 1) * w] + field.data[(x + 1) + (y + 1) * w]
+            t := clamp(mag_for(gx, gy, component) * inv, 0, 1)
+            if gamma != 1 && t > 0 { t = math.pow(t, gamma) }
+            if t > 0 { t = 0.04 + 0.96 * t } // small floor, higher contrast
+            shade := u8(255 * t)
+            pixels[i] = {u8(20 * t), u8(255 * t), u8(200 * t), u8(255 * clamp(t * 1.8, 0, 1))}
+        }
+    }
+    rl.UpdateTexture(s.sobel_tex, s.sobel_img.data)
 }
 
 draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) {
     rl.BeginMode2D(camera)
     shown := visualization
-    if s.movement == .GREEDY && (shown == .HEAT || shown == .FLOW) {
+    if s.movement == .GREEDY && (shown == .HEAT || shown == .SOBEL || shown == .FLOW) {
         shown = .NONE
     }
     map_tint := rl.WHITE
     if shown == .FLOW {
-        // Dim the board so the colored flow vectors remain the focus.
+        // Dim the board so the overlay remains the focus.
         map_tint = {150, 150, 150, 255}
     }
-    rl.DrawTextureEx(s.map_tex, {0, 0}, 0, 1, map_tint)
+    if shown != .SOBEL && shown != .SOBEL_GX && shown != .SOBEL_GY {
+        rl.DrawTextureEx(s.map_tex, {0, 0}, 0, 1, map_tint)
+    }
     switch shown {
     case .HEAT:
         rl.DrawTextureEx(s.heat_tex, {0, 0}, 0, 1, rl.WHITE)
+    case .SOBEL, .SOBEL_GX, .SOBEL_GY:
+        rl.DrawTextureEx(s.sobel_tex, {0, 0}, 0, 1, rl.WHITE)
     case .FLOW:
         draw_flow_field(s, camera)
     case .TERRAIN:
@@ -338,7 +407,7 @@ draw :: proc(s: ^Simulation, visualization: Visualization, camera: rl.Camera2D) 
 
     unit_size := max(1, UNIT_MARKER_PX / camera.zoom)
     goal_size := max(1, GOAL_MARKER_PX / camera.zoom)
-    if s.movement == .HEAT_METHOD {
+    if s.movement == .HEAT_METHOD || s.movement == .HEAT_METHOD_UNIFORM {
         // Leave a visible blue border around units occupying goal cells.
         draw_markers(s.goal, goal_size, rl.BLUE)
         draw_markers(s.units, unit_size, rl.RED, &s.goal)

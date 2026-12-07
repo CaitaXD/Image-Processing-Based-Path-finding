@@ -1,0 +1,21 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "playwright": {
+        "type": "local",
+        "command": [
+          "/home/caita/.local/share/opencode/mcp/playwright-stdio.sh"
+        ]
+      },
+      "gamma": {
+        "type": "remote",
+        "url": "https://mcp.gamma.app/mcp"
+      },
+      "canva": {
+        "type": "remote",
+        "url": "https://mcp.canva.com/mcp"
+      }
+    }
+  }
+}

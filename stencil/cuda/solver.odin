@@ -16,10 +16,10 @@ Stencil :: struct {
 
 // Build and upload a hierarchy from one caller-defined fine operator. No host
 // coefficient matrices are retained. The input may be released on return.
-init :: proc(s: ^Stencil, fine: ^cpush.Kernel, w, h: int, allocator := context.allocator) {
+init :: proc(s: ^Stencil, fine: ^cpush.Kernel, w, h: int, allocator := context.allocator, coarsest := 16) {
     assert(s.levels == nil && w > 0 && h > 0)
     s.allocator = allocator
-    cpmg.init(&s.mg, w, h, 16, allocator)
+    cpmg.init(&s.mg, w, h, coarsest, allocator)
     count := len(s.mg.levels)
 
     // Build the full CPU-side hierarchy from the fine operator, mirroring CPU.
@@ -72,4 +72,3 @@ destroy :: proc(s: ^Stencil) {
     cpmg.destroy(&s.mg)
     s^ = {}
 }
-

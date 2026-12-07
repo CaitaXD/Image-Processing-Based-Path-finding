@@ -7,6 +7,7 @@ import cv "procimg:odin-opencv"
 import "procimg:multigrid"
 
 CycleKind :: enum { V, W, K }
+Preconditioner :: enum { Multigrid, Diagonal }
 
 Config :: struct {
     omega:         f32,
@@ -14,6 +15,7 @@ Config :: struct {
     post_sweeps:   int,
     coarse_sweeps: int,
     cycle:         CycleKind,
+    preconditioner: Preconditioner,
 }
 
 DEFAULT_CONFIG :: Config{
@@ -22,6 +24,7 @@ DEFAULT_CONFIG :: Config{
     post_sweeps   = 2,
     coarse_sweeps = 40,
     cycle         = .V,
+    preconditioner = .Multigrid,
 }
 
 Workspace :: struct {

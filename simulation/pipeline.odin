@@ -51,7 +51,7 @@ pipeline_setup :: proc(s: ^Simulation) {
 
 	cv.realloc(&p.goal_scratch, h, w)
 	cv.realloc(&p.goal_flow, h, w)
-	if s.movement == .HEAT_METHOD {
+	if s.movement == .HEAT_METHOD || s.movement == .HEAT_METHOD_UNIFORM {
 		cv.realloc(&p.goal_previous, h, w)
 		cv.fill(&p.goal_previous, 0)
 		if s.map_gray == nil && s.preset == .CAVERNS do cv.realloc(&p.route_goal, h, w)
@@ -94,7 +94,7 @@ pipeline_masks :: proc(s: ^Simulation) {
 
 pipeline_heat :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 	switch s.movement {
-	case .HEAT_METHOD:
+	case .HEAT_METHOD, .HEAT_METHOD_UNIFORM:
 		source := &s.goal
 		if s.map_gray == nil && s.preset == .CAVERNS {
 			// A held goal cannot accept another unit. Don't make the
@@ -116,24 +116,29 @@ pipeline_heat :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 		s.last_heat_iterations = heatmethod.solve(&s.hm, source)
 	case .HEAT:
 		s.last_heat_iterations = heat.solve(&s.heat, &s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
-	case .HEAT_STENCIL:
-		heat.stencil_potential_step(&s.stencil_heat, &s.goal, HEAT_STENCIL_SWEEPS)
-		s.last_heat_iterations = HEAT_STENCIL_SWEEPS
+	case .HEAT_PDE:
+		s.last_heat_iterations = heat.solve_diagonal(&s.heat, &s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+	case .HEAT_BLUR:
+		heat.blur_potential_step(&s.blur_heat, &s.goal, HEAT_BLUR_SWEEPS)
+		s.last_heat_iterations = HEAT_BLUR_SWEEPS
 	case .HEAT_FFT:
 		heat.fft_potential_solve(&s.fft_heat, &s.goal)
+	case .HEAT_FFT_CAP:
+		heat.fft_cap_solve(&s.fft_cap_heat, &s.goal)
 		s.last_heat_iterations = 0
-	case .BFS:
-		bfs_field(s)
-	case .TROPICAL, .GREEDY:
+	case .WAVEFRONT, .WAVEFRONT_UNIFORM:
+		wavefront_field(s)
+	case .GREEDY:
 	}
 }
 
 potential :: proc(s: ^Simulation) -> cv.Mat(f32) {
 	switch s.movement {
-	case .HEAT_METHOD: return s.hm.field
-	case .HEAT_STENCIL: return s.stencil_heat.field
+	case .HEAT_METHOD, .HEAT_METHOD_UNIFORM: return s.hm.field
+	case .HEAT_BLUR: return s.blur_heat.field
 	case .HEAT_FFT: return s.fft_heat.field
-	case .HEAT, .TROPICAL, .BFS, .GREEDY: return s.heat.field
+	case .HEAT_FFT_CAP: return s.fft_cap_heat.field
+	case .HEAT, .HEAT_PDE, .WAVEFRONT, .WAVEFRONT_UNIFORM, .GREEDY: return s.heat.field
 	}
 	return {}
 }
@@ -256,13 +261,13 @@ advect_goals :: proc(s: ^Simulation) {
 		}
 	}
 	gf := nav.FlowField{navmap = s.navmap, field = p.goal_flow}
-	previous := s.movement == .HEAT_METHOD ? &p.goal_previous : nil
+	previous := (s.movement == .HEAT_METHOD || s.movement == .HEAT_METHOD_UNIFORM) ? &p.goal_previous : nil
 	resample_units(&s.goal, &p.goal_scratch, s.navmap, &gf, &p.map_x, &p.map_y, previous)
 }
 
 move_units :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
 	p := s.pipe
-	if s.movement == .HEAT_METHOD {
+	if s.movement == .HEAT_METHOD || s.movement == .HEAT_METHOD_UNIFORM {
 		move_heat_method_units(s, target)
 	} else {
 		resample_units(target, &s.units_next, s.navmap, &s.flow, &p.map_x, &p.map_y)
@@ -276,9 +281,9 @@ pipeline_heat_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
 	move_units(s, target)
 }
 
-pipeline_bfs_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
+pipeline_wavefront_step :: proc(s: ^Simulation, target: ^cv.Mat(f32)) {
 	advect_goals(s)
-	bfs_field(s)
+	wavefront_field(s)
 	pipeline_flow(s)
 	move_units(s, target)
 }
@@ -295,13 +300,11 @@ pipeline_step :: proc(s: ^Simulation, units: ^cv.Mat(f32) = nil) {
 	}
 
 	switch s.movement {
-	case .HEAT, .HEAT_METHOD, .HEAT_STENCIL, .HEAT_FFT:
+	case .HEAT, .HEAT_PDE, .HEAT_METHOD, .HEAT_METHOD_UNIFORM, .HEAT_BLUR, .HEAT_FFT, .HEAT_FFT_CAP:
 		pipeline_heat_step(s, target)
-	case .BFS:
-		pipeline_bfs_step(s, target)
+	case .WAVEFRONT, .WAVEFRONT_UNIFORM:
+		pipeline_wavefront_step(s, target)
 	case .GREEDY:
 		pipeline_greedy_step(s, target)
-	case .TROPICAL:
-		assert(false, "tropical is CUDA-only")
 	}
 }

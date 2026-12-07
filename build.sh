@@ -45,4 +45,12 @@ if [[ $package == . && ( $command == build || $command == run ) ]]; then
         esac
     done
 fi
+cuda_lib_dir=${CUDA_LIB_DIR:-/opt/cuda/lib64}
+cufft_lib_dir=${CUFFT_LIB_DIR:-/tmp/opencode/cufft12}
+if [[ -d $cufft_lib_dir ]]; then
+    export LIBRARY_PATH="$cufft_lib_dir${LIBRARY_PATH:+:$LIBRARY_PATH}"
+fi
+if [[ -d $cuda_lib_dir ]]; then
+    export LIBRARY_PATH="$cuda_lib_dir${LIBRARY_PATH:+:$LIBRARY_PATH}"
+fi
 exec "${ODIN:-odin}" "$command" "$package" "-collection:procimg=$ROOT" "${flags[@]}" "$@"

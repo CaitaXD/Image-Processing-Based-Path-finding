@@ -9,18 +9,15 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DST = HERE / "demos"
 CASES = [
-    ("01-wavefront-open", "wavefront", "open", 168, False),
-    ("02-stencil-open", "heat-stencil", "open", 180, False),
-    ("03-fft-open", "heat-fft", "open", 168, False),
-    ("04-fft-u-trap", "heat-fft", "u-trap", 300, False),
-    ("05-mg-cpu-u-trap", "heat-mg", "u-trap", 300, False),
-    ("06-mg-cuda-u-trap", "heat-mg", "u-trap", 300, True),
-    ("07-tropical-cuda-open", "tropical", "open", 168, True),
-    ("08-mg-swamp", "heat-mg", "swamp", 168, False),
-    ("09-heat-method-swamp", "heat-method", "swamp", 168, False),
-    ("10-stencil-cuda-open", "heat-stencil", "open", 180, True),
-    ("11-heat-mg-caverns", "heat-mg", "caverns", 300, False),
-    ("12-heat-method-caverns", "heat-method", "caverns", 300, False),
+    ("01-wavefront-open", "wavefront", "open", 120, False),
+    ("02-stencil-open", "heat-blur", "open", 120, False),
+    ("03-fft-open", "heat-fft", "open", 120, False),
+    ("04-fft-u-trap", "heat-fft", "u-trap", 120, False),
+    ("05-mg-cpu-u-trap", "heat-pde-mg", "u-trap", 120, False),
+    ("06-mg-cuda-u-trap", "heat-pde-mg", "u-trap", 120, True),
+    ("07-mg-swamp", "heat-pde-mg", "swamp", 120, False),
+    ("08-wavefront-ponderado-swamp", "wavefront-ponderado", "swamp", 120, False),
+    ("09-heat-method-swamp", "heat-method", "swamp", 120, False),
 ]
 LOADS = [("leve", 64), ("media", 256), ("pesada", 1024)]
 HEADER = [

@@ -1,7 +1,6 @@
 package heat
 
 import "base:runtime"
-import "core:math"
 import "procimg:multigrid"
 import "procimg:jacobi"
 import stencil "procimg:stencil"
@@ -45,26 +44,16 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
 
     copy(s.navmap.data[:w * h], navmap.data[:w * h])
 
-    filter := s.kernel
-
-    // SPD normalization on binary walkability (cost does not affect routing)
-    // D0_i = sum_j k0_{i-j}*mask_j, mask_j = navmap_j>0
-    // s_i = sqrt(mask_i/D0_i), A_ij = -k_ij*s_i*s_j, A_ii = 1-k_ii*s_i^2
-    // A = I - keep*S0, eigenvalues in [decay, 2-decay]
-    mask, _ := cv.mat_new(f32, h, w, context.temp_allocator)
-    cv.threshold(&s.navmap, &mask, 0, 1, .BINARY)
-    cv.filter_2d(&mask, &s.coverage, &filter)
-    cv.convert_to(&s.coverage, &s.coverage, cv.mat_type_of(f32), f64(1 / max(s.keep, f32(1e-6))))
+    // Traversal cost lives in the stencil coefficients, not in a diagonal
+    // scaling. A = decay*I + arm*L_w is symmetric diagonally dominant for any
+    // non-negative costs, so CG/multigrid stay valid. The old inv_sqrt trick
+    // (1/sqrt(filter(mask))) rescaled the operator by ~1/cost and turned cheap
+    // cells negative when costs were below ~0.16.
+    cv.fill(&s.coverage, 0)
 
     cv.realloc(&s.inv_sqrt, h, w, allocator)
     for i in 0..<w * h {
-        s.inv_sqrt.data[i] = 0
-        if s.navmap.data[i] > 0 {
-            d0 := s.coverage.data[i]
-            if d0 > 0 {
-                s.inv_sqrt.data[i] = 1 / math.sqrt(d0)
-            }
-        }
+        s.inv_sqrt.data[i] = s.navmap.data[i] > 0 ? 1 : 0
     }
     cv.fill(&s.field, 0)
 
@@ -80,8 +69,7 @@ init :: proc(s: ^HeatSolver, navmap: cv.Mat(f32), rate, decay: f32, allocator :=
     multigrid.init(&s.mg, w, h, s.mg_coarsest, allocator)
     stencil.realloc(&s.stencil, &s.mg, allocator)
     jacobi.ensure(&s.jacobi, &s.mg, allocator)
-    stencil.load_weights(&s.stencil[0], s.kernel.data[:9])
-    stencil.diag_scale(&s.stencil[0], s.inv_sqrt.data[:w*h])
+    stencil.load_weighted(&s.stencil[0], s.navmap.data[:w*h], rate, decay)
     stencil.coarsen(&s.mg, s.stencil[:])
     for i in 0..<len(s.mg.levels) {
         jacobi.level_init(&s.mg, s.stencil[:], s.jacobi[:], i)

@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:os"
 import cuda_runner "procimg:cuda"
+import gpu "procimg:cuda/simulation"
 import "procimg:maps"
 import sim "procimg:simulation"
 import rl "vendor:raylib"
@@ -21,8 +22,8 @@ main :: proc() {
         if args[i] == "--help" || args[i] == "-h" {
             fmt.println("Usage: procimg [--cuda] [--movement MODE] [MAP | IMAGE]")
             fmt.println("Maps: caverns (default), open, hills, swamp, u-trap, rectangles, maze")
-            fmt.println("CPU modes: wavefront, heat-stencil, heat-fft, heat-mg, heat-method, greedy")
-            fmt.println("CUDA modes: heat-mg, heat-stencil, tropical")
+            fmt.println("CPU modes: wavefront, wavefront-ponderado, heat-blur, heat-fft, heat-fft-cap, heat-pde, heat-pde-mg, heat-method, greedy")
+            fmt.println("CUDA modes: heat-pde, heat-pde-mg, heat-blur, wavefront, heat-method, heat-fft, heat-fft-cap (matrix-free)")
             return
         }
         if args[i] != "--movement" {
@@ -47,8 +48,8 @@ main :: proc() {
         movement = mode
     }
 
-    cuda_ok := movement == .HEAT || movement == .TROPICAL || movement == .HEAT_STENCIL
-    if (cuda && !cuda_ok) || (!cuda && movement == .TROPICAL) {
+    cuda_ok := gpu.movement_supported(gpu.Movement(movement))
+    if cuda && !cuda_ok {
         fmt.eprintln("unsupported movement for this backend; see --help")
         os.exit(2)
     }

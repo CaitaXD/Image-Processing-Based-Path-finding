@@ -52,10 +52,14 @@ fft_potential_init :: proc(s: ^FFT_Potential, w, h: int, rate, decay: f32) {
     cv.fill(&s.field, 0)
 }
 
-fft_potential_solve :: proc(s: ^FFT_Potential, goal: ^cv.Mat(f32)) {
+fft_potential_solve :: proc(s: ^FFT_Potential, goal: ^cv.Mat(f32),
+    source_spectrum: []f32 = nil, solution_spectrum: []f32 = nil,
+) {
     copy(cv.pixels(&s.field), cv.pixels(goal))
     execute(s.forward)
+    copy(source_spectrum, cv.pixels(&s.spectrum))
     for &value, i in cv.pixels(&s.spectrum) do value *= s.inverse_symbol.data[i]
+    copy(solution_spectrum, cv.pixels(&s.spectrum))
     execute(s.inverse)
 }
 

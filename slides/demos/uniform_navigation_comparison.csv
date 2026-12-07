@@ -1,0 +1,13 @@
+method,backend,grid,samples,warmups,median_ms,p95_ms,distance,reached
+heat-method-uniform,CPU,64,45,1,0.06457,0.06563,254.859,0.077
+heat-method-uniform,CPU,256,45,1,1.06439,1.60543,94.604,0.988
+heat-method-uniform,CPU,1024,45,1,26.89022,28.79695,102.537,0.987
+heat-method-uniform,CUDA,64,45,1,1.94374,2.05993,253.746,0.077
+heat-method-uniform,CUDA,256,45,1,3.41252,3.91598,90.750,0.988
+heat-method-uniform,CUDA,1024,45,1,13.75062,49.61367,98.271,0.987
+wavefront-uniform,CPU,64,45,1,0.91620,0.97142,108.966,0.110
+wavefront-uniform,CPU,256,45,1,51.73523,52.98714,92.435,0.989
+wavefront-uniform,CPU,1024,45,1,4094.53303,4192.08012,3.856,0.987
+wavefront-uniform,CUDA,64,45,1,1.30118,1.34190,108.966,0.110
+wavefront-uniform,CUDA,256,45,1,7.68652,8.01820,92.435,0.989
+wavefront-uniform,CUDA,1024,45,1,239.15284,239.71330,92.601,0.987

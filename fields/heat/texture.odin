@@ -3,11 +3,13 @@ package heat
 import rl "vendor:raylib"
 import cv "procimg:odin-opencv"
 
-update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver) {
-    max_u: f32
-    for value in cv.pixels(s.field) {
-        if value > max_u {
-            max_u = value
+update_texture :: proc(tex: rl.Texture2D, img: ^rl.Image, s: ^HeatSolver, fixed_max: f32 = 0) {
+    max_u := fixed_max
+    if max_u <= 0 {
+        for value in cv.pixels(s.field) {
+            if value > max_u {
+                max_u = value
+            }
         }
     }
     inv_max := 1 / max(max_u, f32(1e-6))

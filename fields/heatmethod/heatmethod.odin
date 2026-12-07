@@ -20,6 +20,7 @@ DEFAULT_TUNING :: Tuning{
 HeatMethodSolver :: struct {
     diffusion: heat.HeatSolver,
     field: cv.Mat(f32),
+    navmap: cv.Mat(f32),
     walkable: cv.Mat(f32),
     gx, gy, phi, rhs: cv.Mat(f32),
     poisson: [dynamic]stencil.Kernel,
@@ -28,11 +29,12 @@ HeatMethodSolver :: struct {
     tuning: Tuning,
 }
 
-init :: proc(s: ^HeatMethodSolver, navmap: cv.Mat(f32), tuning := DEFAULT_TUNING) {
+init :: proc(s: ^HeatMethodSolver, navmap: cv.Mat(f32), tuning := DEFAULT_TUNING, respect_cost := true) {
     assert(tuning.screen_fraction > 0 && tuning.heat_corrections > 0 && tuning.poisson_corrections > 0)
     s.tuning = tuning
     w, h := int(navmap.cols), int(navmap.rows)
     cv.realloc(&s.field, h, w)
+    cv.realloc(&s.navmap, h, w)
     cv.realloc(&s.walkable, h, w)
     cv.realloc(&s.gx, h, w)
     cv.realloc(&s.gy, h, w)
@@ -40,16 +42,21 @@ init :: proc(s: ^HeatMethodSolver, navmap: cv.Mat(f32), tuning := DEFAULT_TUNING
     cv.realloc(&s.rhs, h, w)
     cv.fill(&s.field, 0)
     s.solved = false
-    // Both solves see only geometry, never the terrain weights.
+    // Passability gates the source and the gradient; traversal cost still
+    // shapes both the diffusion and the Poisson operator unless disabled.
+    copy(s.navmap.data[:w*h], navmap.data[:w*h])
     nav := navmap
     cv.threshold(&nav, &s.walkable, 0, 1, .BINARY)
+    if !respect_cost {
+        copy(s.navmap.data[:w*h], s.walkable.data[:w*h])
+    }
 
     // On a uniform grid, the regular heat stencil has mass = decay and
     // off-diagonal conductance = (1 - decay)*rate/4.
     length := max(1, f32(max(w, h))*tuning.screen_fraction)
     rate :: f32(0.8)
     decay := 1 / (1 + 4*length*length/rate)
-    heat.init(&s.diffusion, s.walkable, rate, decay)
+    heat.init(&s.diffusion, s.navmap, rate, decay)
     stencil.realloc(&s.poisson, &s.diffusion.mg)
     jacobi.ensure(&s.poisson_ws, &s.diffusion.mg)
 
@@ -64,9 +71,10 @@ init :: proc(s: ^HeatMethodSolver, navmap: cv.Mat(f32), tuning := DEFAULT_TUNING
 build_poisson :: proc(s: ^HeatMethodSolver, mass: f32) {
     w, h := int(s.walkable.cols), int(s.walkable.rows)
     walkable := s.walkable.data
+    cost := s.navmap.data
     k := &s.poisson[0]
+    k.used = {1, 3, 4, 5, 7}
     for c in 0..<9 do cv.fill(&k.coef[c], 0)
-    nbr := [4]int{3, 5, 1, 7}
     for y in 0..<h {
         for x in 0..<w {
             i := x + y*w
@@ -75,16 +83,29 @@ build_poisson :: proc(s: ^HeatMethodSolver, mass: f32) {
                 k.coef[4].data[i] = 1
                 continue
             }
-            diag := mass
-            faces := [4]bool{x > 0 && walkable[i-1] > 0, x+1 < w && walkable[i+1] > 0,
-                             y > 0 && walkable[i-w] > 0, y+1 < h && walkable[i+w] > 0}
-            for open, d in faces {
-                if !open do continue
-                diag += 1
-                k.coef[nbr[d]].data[i] = -1
-            }
             k.active.data[i] = 1
-            k.coef[4].data[i] = diag
+            total := f32(0)
+            if x > 0 {
+                e := stencil.edge_weight(cost[i], cost[i-1])
+                k.coef[3].data[i] = -e
+                total += e
+            }
+            if x+1 < w {
+                e := stencil.edge_weight(cost[i], cost[i+1])
+                k.coef[5].data[i] = -e
+                total += e
+            }
+            if y > 0 {
+                e := stencil.edge_weight(cost[i], cost[i-w])
+                k.coef[1].data[i] = -e
+                total += e
+            }
+            if y+1 < h {
+                e := stencil.edge_weight(cost[i], cost[i+w])
+                k.coef[7].data[i] = -e
+                total += e
+            }
+            k.coef[4].data[i] = mass + total
         }
     }
     mg := &s.diffusion.mg

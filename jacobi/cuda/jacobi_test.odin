@@ -71,6 +71,12 @@ caller_owned_vectors_and_reusable_hierarchy :: proc(t: ^testing.T) {
     cuda.gpu_mat_download(x, &got)
     for i in 0..<w*h do testing.expect(t, abs(got.data[i] - want(i%w, i/w)) < 1e-4)
 
+    // Diagonal PCG must use only the fine stencil and its inverse diagonal.
+    gpumg.fill(x, 0, w, h)
+    testing.expect(t, jacobi.solve(&s, &direct, b, x, 30, tol, diagonal = true) > 0)
+    cuda.gpu_mat_download(x, &got)
+    for i in 0..<w*h do testing.expect(t, abs(got.data[i] - want(i%w, i/w)) < 1e-4)
+
     graph := jacobi.capture_iterations(&s, &captured, x, 30, tol)
     defer gpumg.conditional_destroy(graph)
     stream := gpumg.stream_create()

@@ -1,7 +1,7 @@
-package tropical_cuda
+package wavefront_cuda
 
 import cuda "procimg:odin-opencv/cuda"
 
 field :: proc(navmap, goal, field, dist, next, count, done: cuda.GpuMat, w, h: int) {
-    cuda.tropical_field(navmap, goal, field, dist, next, count, done, w, h)
+    cuda.wavefront_field(navmap, goal, field, dist, next, count, done, w, h)
 }

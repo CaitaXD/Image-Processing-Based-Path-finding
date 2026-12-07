@@ -1,6 +1,7 @@
 package heat
 
 import cv "procimg:odin-opencv"
+import "procimg:stencil"
 
 step :: proc(s: ^HeatSolver, source: ^cv.Mat(f32), substeps: int) {
     assert(source == nil || (source.rows == s.field.rows && source.cols == s.field.cols))
@@ -35,7 +36,8 @@ seed_source :: proc(s: ^HeatSolver, source: cv.Mat(f32)) {
 
 @(private)
 diffuse :: proc(s: ^HeatSolver) {
-    cv.filter_2d(&s.field, &s.field, &s.kernel)
-    cv.div(&s.field, &s.coverage, &s.field)
-    cv.mul(&s.field, &s.navmap, &s.field)
+    // One explicit step of the same weighted operator the steady solver uses:
+    // H_(k+1) = H_k - A H_k. Walls are decoupled by the unit diagonal there.
+    stencil.apply(&s.stencil[0], &s.field, &s.work.a)
+    for value, i in cv.pixels(&s.work.a) do s.field.data[i] -= value
 }

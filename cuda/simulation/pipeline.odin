@@ -4,6 +4,7 @@ import cv "procimg:odin-opencv"
 import cuda "procimg:odin-opencv/cuda"
 import "core:math"
 import heat_cuda "procimg:fields/cuda/heat"
+import hm_cuda "procimg:fields/cuda/heatmethod"
 import "procimg:maps"
 import "procimg:nav"
 import nav_cuda "procimg:fields/cuda/nav"
@@ -29,10 +30,10 @@ Pipeline :: struct {
 	goal_flow:    cuda.GpuMat,
 	claimed:      cuda.GpuMat,
 	moved:        cuda.GpuMat,
-	bfs_count:    cuda.GpuMat,
-	bfs_done:     cuda.GpuMat,
-	trop_dist:    cuda.GpuMat,
-	trop_next:    cuda.GpuMat,
+	wf_count:    cuda.GpuMat,
+	wf_done:     cuda.GpuMat,
+	wf_dist:    cuda.GpuMat,
+	wf_next:    cuda.GpuMat,
 	goal_time:    cuda.GpuMat,
 	frame_graph:  rawptr,
 	pre_graph:    rawptr,
@@ -58,10 +59,10 @@ pipeline_setup :: proc(s: ^Simulation) {
 	p.goal_flow = cuda.gpu_mat_new(i32(h), i32(w), 37)
 	p.claimed = cuda.gpu_mat_new(i32(h), i32(w), 4)
 	p.moved = cuda.gpu_mat_new(i32(h), i32(w), 0)
-	p.bfs_count = cuda.gpu_mat_new(1, 1, 4)
-	p.bfs_done = cuda.gpu_mat_new(1, 1, 4)
-	p.trop_dist = cuda.gpu_mat_new(1, i32(w*h), 4)
-	p.trop_next = cuda.gpu_mat_new(1, i32(w*h), 4)
+	p.wf_count = cuda.gpu_mat_new(1, 1, 4)
+	p.wf_done = cuda.gpu_mat_new(1, 1, 4)
+	p.wf_dist = cuda.gpu_mat_new(1, i32(w*h), 4)
+	p.wf_next = cuda.gpu_mat_new(1, i32(w*h), 4)
 	p.goal_time = cuda.gpu_mat_new(1, 1, 5)
 	cuda.gpu_mat_setTo(&p.goal_time, 0)
 	if PROFILE_FRAME {
@@ -72,7 +73,21 @@ pipeline_setup :: proc(s: ^Simulation) {
 }
 
 pipeline_heat :: proc(s: ^Simulation) {
-	s.last_heat_iterations = heat_cuda.solve_steady_gpu(&s.heat, s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+	if s.movement == .HEAT_METHOD || s.movement == .HEAT_METHOD_UNIFORM {
+		s.last_heat_iterations = hm_cuda.solve(&s.hm, s.goal)
+		return
+	}
+	if s.movement == .HEAT_FFT_CAP {
+		s.last_heat_iterations = heat_cuda.fft_cap_solve(&s.cap_heat, s.goal)
+		return
+	}
+	if s.movement == .HEAT_FFT {
+		heat_cuda.fft_potential_solve(&s.fft_heat, s.goal)
+		s.last_heat_iterations = 1
+		return
+	}
+	s.last_heat_iterations = heat_cuda.solve_steady_gpu(&s.heat, s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL,
+	                                                   diagonal = s.movement == .HEAT_PDE)
 }
 
 pipeline_flow :: proc(s: ^Simulation) {
@@ -87,12 +102,18 @@ resample_units :: proc(units: ^cuda.GpuMat, scratch: ^cuda.GpuMat, navmap: cuda.
 }
 
 navmap_gpu :: proc(s: ^Simulation) -> cuda.GpuMat {
-	if s.movement == .HEAT_STENCIL do return s.stencil_heat.navmap
+	if s.movement == .HEAT_BLUR do return s.blur_heat.navmap
+	if s.movement == .HEAT_FFT do return s.fft_heat.navmap
+	if s.movement == .HEAT_FFT_CAP do return s.cap_heat.box.navmap
+	if s.movement == .HEAT_METHOD || s.movement == .HEAT_METHOD_UNIFORM do return s.hm.diffusion.navmap
 	return s.heat.navmap
 }
 
 field_gpu :: proc(s: ^Simulation) -> cuda.GpuMat {
-	if s.movement == .HEAT_STENCIL do return s.stencil_heat.field
+	if s.movement == .HEAT_BLUR do return s.blur_heat.field
+	if s.movement == .HEAT_FFT do return s.fft_heat.field
+	if s.movement == .HEAT_FFT_CAP do return s.cap_heat.field
+	if s.movement == .HEAT_METHOD || s.movement == .HEAT_METHOD_UNIFORM do return s.hm.field
 	return s.heat.field
 }
 
@@ -128,22 +149,18 @@ pipeline_heat_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
 	move_units(s, target)
 }
 
-pipeline_bfs_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
-	assert(false, "bfs is CPU-only")
-}
-
-pipeline_tropical_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
+pipeline_wavefront_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
 	advect_goals(s)
-	tropical_field(s)
+	wavefront_field(s)
 	pipeline_flow(s)
 	move_units(s, target)
 }
 
-pipeline_stencil_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
+pipeline_blur_step :: proc(s: ^Simulation, target: ^cuda.GpuMat) {
 	advect_goals(s)
-	heat_cuda.stencil_step(&s.stencil_heat, s.goal, HEAT_STENCIL_SWEEPS)
-	s.last_heat_iterations = HEAT_STENCIL_SWEEPS
-	nav_cuda.update(&s.flow, s.stencil_heat.field)
+	heat_cuda.blur_step(&s.blur_heat, s.goal, HEAT_BLUR_SWEEPS)
+	s.last_heat_iterations = HEAT_BLUR_SWEEPS
+	nav_cuda.update(&s.flow, s.blur_heat.field)
 	move_units(s, target)
 }
 
@@ -160,16 +177,14 @@ pipeline_step :: proc(s: ^Simulation, units: ^cuda.GpuMat = nil) {
 	switch s.movement {
 	case .HEAT:
 		pipeline_heat_step(s, target)
-	case .HEAT_STENCIL:
-		pipeline_stencil_step(s, target)
-	case .BFS:
-		pipeline_bfs_step(s, target)
+	case .HEAT_BLUR:
+		pipeline_blur_step(s, target)
+	case .WAVEFRONT, .WAVEFRONT_UNIFORM:
+		pipeline_wavefront_step(s, target)
+	case .HEAT_FFT, .HEAT_FFT_CAP, .HEAT_METHOD, .HEAT_METHOD_UNIFORM, .HEAT_PDE:
+		pipeline_heat_step(s, target)
 	case .GREEDY:
-		pipeline_greedy_step(s, target)
-	case .TROPICAL:
-		pipeline_tropical_step(s, target)
-	case .HEAT_METHOD, .HEAT_FFT:
-		assert(false, "unsupported CUDA movement")
+		assert(false, "greedy is not implemented on CUDA")
 	}
 }
 
@@ -205,7 +220,13 @@ pipeline_headless_fill :: proc(s: ^Simulation, seed: u64, unit_count := UNIT_COU
 	cuda.gpu_mat_upload(s.goal, &goal_cpu)
 	s.rng_state = seed
 
-	heat_cuda.solve_steady_gpu(&s.heat, s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+	switch s.movement {
+	case .HEAT, .HEAT_PDE, .WAVEFRONT, .WAVEFRONT_UNIFORM, .HEAT_BLUR, .HEAT_FFT, .HEAT_FFT_CAP:
+		heat_cuda.solve_steady_gpu(&s.heat, s.goal, HEAT_STEADY_MAX_ITER, HEAT_STEADY_TOL)
+	case .HEAT_METHOD, .HEAT_METHOD_UNIFORM:
+		hm_cuda.solve(&s.hm, s.goal)
+	case .GREEDY:
+	}
 	nav_cuda.flow_init(&s.flow, s.navmap)
 	pipeline_setup(s)
 }

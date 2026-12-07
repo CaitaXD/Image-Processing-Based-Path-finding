@@ -34,6 +34,12 @@ visualization_name :: proc(v: sim.Visualization) -> string {
         return "flow"
     case .TERRAIN:
         return "terrain"
+    case .SOBEL:
+        return "sobel"
+    case .SOBEL_GX:
+        return "sobel-gx"
+    case .SOBEL_GY:
+        return "sobel-gy"
     }
     return "unknown"
 }

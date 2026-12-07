@@ -1,0 +1,13 @@
+case,mode,map,backend,grid,load,samples,median_ms,p95_ms,arrival_frame,moves,path_cost,min_ease
+caverns-01-wavefront-g256,wavefront,caverns,CPU,256,media,45,89.71026,91.02091,-1,119,119.000,1.000
+caverns-02-wavefront-ponderado-g256,wavefront-ponderado,caverns,CPU,256,media,45,88.47815,89.43866,-1,119,119.000,1.000
+caverns-03-heat-blur-g256,heat-blur,caverns,CPU,256,media,45,8.21547,9.16236,-1,92,105.669,1.000
+caverns-04-heat-fft-g256,heat-fft,caverns,CPU,256,media,45,1.20161,1.29515,-1,27,34.870,1.000
+caverns-05-heat-fft-cap-g256,heat-fft-cap,caverns,CPU,64,media,45,65.53873,75.51689,-1,85,96.598,1.000
+caverns-06-heat-pde-g256,heat-pde,caverns,CPU,256,media,45,0.28745,0.35394,-1,94,106.841,1.000
+caverns-07-heat-pde-mg-g256,heat-pde-mg,caverns,CPU,256,media,45,0.26794,0.32523,-1,94,106.841,1.000
+caverns-08-heat-method-g256,heat-method,caverns,CPU,256,media,45,1.27012,7.05546,-1,91,103.426,1.000
+caverns-10-wavefront-cuda-g256,wavefront,caverns,CUDA,256,media,45,7.99594,8.82349,-1,119,119.000,1.000
+caverns-11-heat-blur-cuda-g256,heat-blur,caverns,CUDA,256,media,45,3.45647,3.56616,-1,92,105.669,1.000
+caverns-12-heat-pde-mg-cuda-g256,heat-pde-mg,caverns,CUDA,256,media,45,0.29420,0.32444,-1,94,106.841,1.000
+caverns-04-heat-fft-cuda-g256,heat-fft,caverns,CUDA,256,media,45,1.44000,1.46012,-1,27,34.870,1.000
